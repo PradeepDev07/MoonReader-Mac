@@ -351,6 +351,196 @@ fn extract_epub_metadata(path: &Path) -> Result<ExtractedMetadata, CoreError> {
     })
 }
 
+/// One document in an EPUB reading order.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EpubSpineItem {
+    pub href: String,
+    pub media_type: String,
+    pub linear: bool,
+}
+
+/// A navigable table-of-contents entry.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EpubNavigationItem {
+    pub title: String,
+    pub href: String,
+}
+
+/// Parsed EPUB package structure, without extracting or modifying the source archive.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EpubContents {
+    pub title: Option<String>,
+    pub reading_order: Vec<EpubSpineItem>,
+    pub navigation: Vec<EpubNavigationItem>,
+}
+
+/// Inspect an EPUB's package, reading order and navigation without extracting its contents.
+#[uniffi::export]
+pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
+    let file = File::open(&file_path)
+        .map_err(|error| CoreError::Document(format!("cannot open EPUB: {error}")))?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|error| CoreError::Document(format!("invalid EPUB archive: {error}")))?;
+    if archive.len() > 20_000 {
+        return Err(CoreError::Document(
+            "EPUB contains too many archive entries".to_owned(),
+        ));
+    }
+
+    let container = read_epub_xml(&mut archive, "META-INF/container.xml")?;
+    let container_doc = roxmltree::Document::parse(&container)
+        .map_err(|error| CoreError::Document(format!("invalid EPUB container.xml: {error}")))?;
+    let package_path = container_doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
+        .and_then(|node| node.attribute("full-path"))
+        .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))?
+        .to_owned();
+    if safe_archive_member_path("META-INF/container.xml", &package_path).is_none()
+        || package_path.starts_with('/')
+    {
+        return Err(CoreError::Document("unsafe EPUB package path".to_owned()));
+    }
+
+    let package = read_epub_xml(&mut archive, &package_path)?;
+    let package_doc = roxmltree::Document::parse(&package)
+        .map_err(|error| CoreError::Document(format!("invalid EPUB package: {error}")))?;
+    let title = package_doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "title")
+        .and_then(|node| node.text())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+
+    let manifest = package_doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "manifest")
+        .ok_or_else(|| CoreError::Document("EPUB manifest is missing".to_owned()))?;
+    let mut manifest_items = Vec::new();
+    for item in manifest.children().filter(|node| {
+        node.is_element() && node.tag_name().name() == "item"
+    }) {
+        let (Some(id), Some(href), Some(media_type)) = (
+            item.attribute("id"),
+            item.attribute("href"),
+            item.attribute("media-type"),
+        ) else {
+            continue;
+        };
+        if let Some(path) = safe_archive_member_path(&package_path, href) {
+            manifest_items.push((
+                id.to_owned(),
+                path,
+                media_type.to_owned(),
+                item.attribute("properties").unwrap_or_default().to_owned(),
+            ));
+        }
+    }
+
+    let spine = package_doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "spine")
+        .ok_or_else(|| CoreError::Document("EPUB spine is missing".to_owned()))?;
+    let mut reading_order = Vec::new();
+    for itemref in spine.children().filter(|node| {
+        node.is_element() && node.tag_name().name() == "itemref"
+    }) {
+        let Some(idref) = itemref.attribute("idref") else {
+            continue;
+        };
+        let Some((_, href, media_type, _)) =
+            manifest_items.iter().find(|(id, _, _, _)| id == idref)
+        else {
+            continue;
+        };
+        let entry = archive.by_name(href).map_err(|_| {
+            CoreError::Document(format!("EPUB spine resource is missing: {href}"))
+        })?;
+        if entry.is_dir()
+            || entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000)
+        {
+            return Err(CoreError::Document(format!("unsafe EPUB spine resource: {href}")));
+        }
+        reading_order.push(EpubSpineItem {
+            href: href.clone(),
+            media_type: media_type.clone(),
+            linear: itemref.attribute("linear") != Some("no"),
+        });
+    }
+
+    let nav_path = manifest_items
+        .iter()
+        .find(|(_, _, _, properties)| {
+            properties.split_whitespace().any(|property| property == "nav")
+        })
+        .map(|(_, href, _, _)| href.clone());
+    let ncx_path = manifest_items
+        .iter()
+        .find(|(_, _, media_type, _)| media_type == "application/x-dtbncx+xml")
+        .map(|(_, href, _, _)| href.clone());
+
+    let mut navigation = Vec::new();
+    if let Some(nav_path) = nav_path {
+        let nav_xml = read_epub_xml(&mut archive, &nav_path)?;
+        let nav_doc = roxmltree::Document::parse(&nav_xml)
+            .map_err(|error| CoreError::Document(format!("invalid EPUB navigation: {error}")))?;
+        for anchor in nav_doc.descendants().filter(|node| {
+            node.is_element() && node.tag_name().name() == "a"
+        }) {
+            let Some(raw_href) = anchor.attribute("href") else {
+                continue;
+            };
+            let href_without_fragment = raw_href.split('#').next().unwrap_or_default();
+            let Some(href) = safe_archive_member_path(&nav_path, href_without_fragment) else {
+                continue;
+            };
+            let title = anchor.text().unwrap_or_default().trim();
+            if !title.is_empty() {
+                navigation.push(EpubNavigationItem {
+                    title: title.to_owned(),
+                    href,
+                });
+            }
+        }
+    } else if let Some(ncx_path) = ncx_path {
+        let ncx_xml = read_epub_xml(&mut archive, &ncx_path)?;
+        let ncx_doc = roxmltree::Document::parse(&ncx_xml)
+            .map_err(|error| CoreError::Document(format!("invalid EPUB NCX: {error}")))?;
+        for point in ncx_doc.descendants().filter(|node| {
+            node.is_element() && node.tag_name().name() == "navPoint"
+        }) {
+            let title = point
+                .descendants()
+                .find(|node| node.is_element() && node.tag_name().name() == "text")
+                .and_then(|node| node.text())
+                .unwrap_or_default()
+                .trim();
+            let raw_href = point
+                .descendants()
+                .find(|node| node.is_element() && node.tag_name().name() == "content")
+                .and_then(|node| node.attribute("src"))
+                .unwrap_or_default();
+            let href_without_fragment = raw_href.split('#').next().unwrap_or_default();
+            let Some(href) = safe_archive_member_path(&ncx_path, href_without_fragment) else {
+                continue;
+            };
+            if !title.is_empty() {
+                navigation.push(EpubNavigationItem {
+                    title: title.to_owned(),
+                    href,
+                });
+            }
+        }
+    }
+
+    Ok(EpubContents {
+        title,
+        reading_order,
+        navigation,
+    })
+}
+
 const MAX_COVER_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Resolve a manifest href relative to the package document without permitting traversal.
