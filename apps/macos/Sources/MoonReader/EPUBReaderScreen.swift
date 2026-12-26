@@ -17,7 +17,9 @@ private final class WebViewControllerBridge: ObservableObject {
 
 struct EPUBReaderScreen: View {
     let book: BookRecord
-    @Environment(\.dismiss) private var dismiss
+    let onBackToLibrary: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("moonreader.defaultReaderTheme") private var defaultThemeRaw = "Light"
     @AppStorage("moonreader.defaultReaderLayout") private var defaultLayoutRaw = "Continuous"
     @AppStorage("moonreader.defaultReaderFontSize") private var defaultFontScale = 100
@@ -27,8 +29,10 @@ struct EPUBReaderScreen: View {
     @State private var errorMessage: String?
     @State private var appearance = EPUBReaderAppearance()
     @State private var showSidebar = true
+    @State private var didApplyInitialSizeRule = false
     @State private var sidebarTab: ReaderSidebarTab = .contents
     @State private var showTypographyPopover = false
+    @State private var typographyInitialTab = 0
     @State private var showToolsPopover = false
     @State private var hasLoadedPreferences = false
 
@@ -43,7 +47,33 @@ struct EPUBReaderScreen: View {
     @State private var searchResults: [EpubSearchMatch] = []
     @State private var isSearching = false
     @State private var sessionStartedAt = Date()
+    @State private var viewportWidth: CGFloat = 1140
+    @State private var pendingChapterAutoSpeak = false
+
     @StateObject private var webBridge = WebViewControllerBridge()
+    @StateObject private var speech = SpeechService()
+    @StateObject private var highlightStore: HighlightAppearanceStore
+
+    init(book: BookRecord, onBackToLibrary: @escaping () -> Void) {
+        self.book = book
+        self.onBackToLibrary = onBackToLibrary
+        _highlightStore = StateObject(wrappedValue: HighlightAppearanceStore(bookID: book.id))
+    }
+
+    private var sizeClass: ReaderSizeClass {
+        ReaderSizeClass(width: viewportWidth)
+    }
+
+    private var isCompact: Bool {
+        sizeClass == .compact
+    }
+
+    private var effectiveAppearance: EPUBReaderAppearance {
+        var copy = appearance
+        copy.layoutMode = appearance.effectiveLayoutMode(forWidth: viewportWidth)
+        copy.isCompactViewport = isCompact
+        return copy
+    }
 
     private var currentChapterIndex: Int {
         contents?.readingOrder.firstIndex(where: { $0.href == selectedHref }) ?? 0
@@ -65,74 +95,147 @@ struct EPUBReaderScreen: View {
     }
 
     var body: some View {
-        Group {
-            if let contents, let chapterHref = selectedHref {
-                VStack(spacing: 0) {
-                    readerControls(contents: contents)
-                    Divider()
-                    HStack(spacing: 0) {
-                        if showSidebar {
-                            sidebarPanel(contents: contents)
-                                .frame(
-                                    minWidth: MoonReaderMetrics.readerSidebarMinWidth,
-                                    idealWidth: MoonReaderMetrics.readerSidebarIdealWidth,
-                                    maxWidth: MoonReaderMetrics.readerSidebarMaxWidth
-                                )
-                                .background(MoonReaderColors.sidebarSurface)
-                            Divider()
-                        }
-                        EPUBWebView(
-                            filePath: book.filePath,
-                            resourcePath: chapterHref,
-                            appearance: appearance,
-                            restoreTarget: restoreTarget,
-                            bridge: webBridge,
-                            onLocationChanged: { snapshot in
-                                currentLocation = snapshot
-                                persistPosition(chapterHref: chapterHref, snapshot: snapshot)
-                            },
-                            onPageBoundary: { delta in
-                                moveChapter(by: delta, contents: contents, enterFromEnd: delta < 0)
+        GeometryReader { proxy in
+            Group {
+                if let contents, let chapterHref = selectedHref {
+                    VStack(spacing: 0) {
+                        readerControls(contents: contents)
+                        Divider()
+                        HStack(spacing: 0) {
+                            if showSidebar {
+                                sidebarPanel(contents: contents)
+                                    .frame(
+                                        minWidth: isCompact ? 200 : MoonReaderMetrics.readerSidebarMinWidth,
+                                        idealWidth: isCompact ? 220 : MoonReaderMetrics.readerSidebarIdealWidth,
+                                        maxWidth: isCompact ? 250 : MoonReaderMetrics.readerSidebarMaxWidth
+                                    )
+                                    .background(MoonReaderColors.sidebarSurface)
+                                Divider()
                             }
+                            ZStack {
+                                EPUBWebView(
+                                    filePath: book.filePath,
+                                    resourcePath: chapterHref,
+                                    appearance: effectiveAppearance,
+                                    restoreTarget: restoreTarget,
+                                    bridge: webBridge,
+                                    onLocationChanged: { snapshot in
+                                        currentLocation = snapshot
+                                        persistPosition(chapterHref: chapterHref, snapshot: snapshot)
+                                    },
+                                    onPageBoundary: { delta in
+                                        moveChapter(by: delta, contents: contents, enterFromEnd: delta < 0)
+                                    },
+                                    onChapterLoaded: {
+                                        if pendingChapterAutoSpeak {
+                                            pendingChapterAutoSpeak = false
+                                            startReadAloudFromChapter(fromTop: true)
+                                        }
+                                    }
+                                )
+
+                                if appearance.brightness < 0.999 {
+                                    Color.black
+                                        .opacity(max(0, min(0.55, 1.0 - appearance.brightness)))
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                        }
+
+                        if speech.isSpeaking {
+                            AudioPlaybackBar(
+                                speech: speech,
+                                chapterTitle: currentChapterTitle,
+                                isCompact: isCompact,
+                                activeHighlightHex: highlightStore.activeAppearance.highlightHex,
+                                onOpenHighlightSettings: {
+                                    typographyInitialTab = 1
+                                    showTypographyPopover = true
+                                },
+                                onStopAndClear: stopReadAloud
+                            )
+                        }
+
+                        Divider()
+                        readerStatusBar(contents: contents)
+                    }
+                } else if let errorMessage {
+                    VStack(spacing: 0) {
+                        minimalBackToolbar
+                        Divider()
+                        MoonReaderErrorState(
+                            title: "Could Not Open EPUB",
+                            message: errorMessage,
+                            systemImage: "book.closed",
+                            retryTitle: "Back to Library",
+                            retryAction: exitReader
                         )
                     }
-                    Divider()
-                    readerStatusBar(contents: contents)
+                } else {
+                    VStack(spacing: 0) {
+                        minimalBackToolbar
+                        Divider()
+                        MoonReaderLoadingState(message: "Opening book…")
+                    }
                 }
-            } else if let errorMessage {
-                MoonReaderErrorState(
-                    title: "Could Not Open EPUB",
-                    message: errorMessage,
-                    systemImage: "book.closed",
-                    retryTitle: "Close",
-                    retryAction: { dismiss() }
-                )
-            } else {
-                MoonReaderLoadingState(message: "Opening book…")
+            }
+            .onAppear {
+                viewportWidth = proxy.size.width
+                if !didApplyInitialSizeRule {
+                    didApplyInitialSizeRule = true
+                    if ReaderSizeClass(width: proxy.size.width) == .compact {
+                        showSidebar = false
+                    }
+                }
+            }
+            .onChange(of: proxy.size.width) { newWidth in
+                viewportWidth = newWidth
             }
         }
         .navigationTitle(book.title)
-        .frame(
-            minWidth: MoonReaderMetrics.readerSheetMinWidth,
-            minHeight: MoonReaderMetrics.readerSheetMinHeight
-        )
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close") {
-                    finishReadingSession()
-                    dismiss()
-                }
-                .keyboardShortcut(.escape, modifiers: [])
-            }
-        }
         .onAppear {
             sessionStartedAt = Date()
+            speech.onChapterCompleted = {
+                handleSpeechChapterCompleted()
+            }
             loadPackage()
         }
-        .onDisappear(perform: finishReadingSession)
+        .onDisappear {
+            stopReadAloud()
+            finishReadingSession()
+        }
         .onChange(of: appearance) { newValue in
             guard hasLoadedPreferences else { return }
             _ = try? saveBookPreferences(prefs: newValue.toCorePreferences(bookId: book.id))
+            syncHighlightStyleOnly()
+        }
+        .onChange(of: speech.activeHighlight) { newHighlight in
+            if let newHighlight {
+                applySpeechHighlight(newHighlight)
+            } else if highlightStore.activeAppearance.clearHighlightOnStop {
+                clearSpeechHighlight()
+            }
+        }
+        .onChange(of: highlightStore.globalAppearance) { _ in
+            syncHighlightStyleOnly()
+        }
+        .onChange(of: highlightStore.bookOverride) { _ in
+            syncHighlightStyleOnly()
+        }
+    }
+
+    private var minimalBackToolbar: some View {
+        ReaderToolbarBar {
+            ToolbarPillButton("Library", systemImage: "chevron.left", helpText: "Back to Library (Esc)") {
+                exitReader()
+            }
+            .keyboardShortcut(.escape, modifiers: [])
+        } center: {
+            Text(book.title)
+                .font(.headline)
+                .lineLimit(1)
+        } trailing: {
+            EmptyView()
         }
     }
 
@@ -306,6 +409,22 @@ struct EPUBReaderScreen: View {
     @ViewBuilder
     private func readerControls(contents: EpubContents) -> some View {
         ReaderToolbarBar {
+            if isCompact {
+                ToolbarIconButton(
+                    title: "Back to Library",
+                    systemImage: "chevron.left",
+                    helpText: "Back to Library (Esc)"
+                ) {
+                    exitReader()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+            } else {
+                ToolbarPillButton("Library", systemImage: "chevron.left", helpText: "Back to Library (Esc / ⌘[)") {
+                    exitReader()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+            }
+
             ToolbarIconButton(
                 title: "Toggle Sidebar",
                 systemImage: "sidebar.left",
@@ -322,7 +441,7 @@ struct EPUBReaderScreen: View {
             ToolbarIconButton(
                 title: "Previous",
                 systemImage: "chevron.left",
-                isDisabled: currentChapterIndex == 0 && (!appearance.layoutMode.isPaged || currentLocation.pageIndex == 0),
+                isDisabled: currentChapterIndex == 0 && (!effectiveAppearance.layoutMode.isPaged || currentLocation.pageIndex == 0),
                 helpText: "Previous page or chapter (←)"
             ) {
                 stepPageOrChapter(delta: -1, contents: contents)
@@ -333,7 +452,7 @@ struct EPUBReaderScreen: View {
                 title: "Next",
                 systemImage: "chevron.right",
                 isDisabled: currentChapterIndex >= contents.readingOrder.count - 1
-                    && (!appearance.layoutMode.isPaged || currentLocation.pageIndex >= max(0, currentLocation.pageCount - 1)),
+                    && (!effectiveAppearance.layoutMode.isPaged || currentLocation.pageIndex >= max(0, currentLocation.pageCount - 1)),
                 helpText: "Next page or chapter (→)"
             ) {
                 stepPageOrChapter(delta: 1, contents: contents)
@@ -342,69 +461,64 @@ struct EPUBReaderScreen: View {
         } center: {
             Picker("Layout Mode", selection: $appearance.layoutMode) {
                 ForEach(EPUBLayoutMode.allCases) { mode in
-                    Image(systemName: mode.symbol)
-                        .help(mode.rawValue)
-                        .accessibilityLabel(mode.rawValue)
-                        .tag(mode)
+                    if mode != .twoPage || sizeClass.allowsTwoPage {
+                        Image(systemName: mode.symbol)
+                            .help(mode.rawValue)
+                            .accessibilityLabel(mode.rawValue)
+                            .tag(mode)
+                    }
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 118)
-            .help("Reading layout: Scroll, Single Page, or Two-Page Spread")
+            .frame(width: sizeClass.allowsTwoPage ? 118 : 82)
+            .help(sizeClass.allowsTwoPage
+                  ? "Reading layout: Scroll, Single Page, or Two-Page Spread"
+                  : "Reading layout: Scroll or Single Page (widen window for Two-Page Spread)")
         } trailing: {
             ToolbarIconButton(
-                title: "Add Bookmark",
-                systemImage: "bookmark",
-                helpText: "Bookmark current location (⌘B)"
+                title: speech.isSpeaking ? (speech.isPaused ? "Resume Read Aloud" : "Pause Read Aloud") : "Read Aloud",
+                systemImage: speech.isSpeaking ? "speaker.wave.2.fill" : "speaker.wave.2",
+                isActive: speech.isSpeaking,
+                helpText: "Synchronized Read Aloud"
             ) {
-                addBookmarkAtCurrentLocation()
-                sidebarTab = .bookmarks
-                showSidebar = true
+                if speech.isSpeaking {
+                    speech.togglePause()
+                } else {
+                    startReadAloudFromChapter(fromTop: false)
+                }
             }
-            .keyboardShortcut("b", modifiers: [.command])
 
-            ToolbarIconButton(
-                title: "Search in Book",
-                systemImage: "magnifyingglass",
-                isActive: showSidebar && sidebarTab == .search,
-                helpText: "Search book text (⌘F)"
-            ) {
-                sidebarTab = .search
-                showSidebar = true
-            }
-            .keyboardShortcut("f", modifiers: [.command])
+            if !isCompact {
+                ToolbarIconButton(
+                    title: "Add Bookmark",
+                    systemImage: "bookmark",
+                    helpText: "Bookmark current location (⌘B)"
+                ) {
+                    addBookmarkAtCurrentLocation()
+                    sidebarTab = .bookmarks
+                    showSidebar = true
+                }
+                .keyboardShortcut("b", modifiers: [.command])
 
-            ToolbarIconButton(
-                title: "Reading Tools",
-                systemImage: "speaker.wave.2",
-                isActive: showToolsPopover,
-                helpText: "Read aloud, offline dictionary, and translation"
-            ) {
-                showToolsPopover.toggle()
-            }
-            .popover(isPresented: $showToolsPopover, arrowEdge: .bottom) {
-                ReadingToolsPopover(
-                    fetchVisibleText: { completion in
-                        webBridge.webView?.extractText(
-                            script: "document.body ? document.body.innerText : ''",
-                            completion: completion
-                        )
-                    },
-                    fetchSelection: { completion in
-                        webBridge.webView?.extractText(
-                            script: "window.getSelection ? window.getSelection().toString() : ''",
-                            completion: completion
-                        )
-                    }
-                )
+                ToolbarIconButton(
+                    title: "Search in Book",
+                    systemImage: "magnifyingglass",
+                    isActive: showSidebar && sidebarTab == .search,
+                    helpText: "Search book text (⌘F)"
+                ) {
+                    sidebarTab = .search
+                    showSidebar = true
+                }
+                .keyboardShortcut("f", modifiers: [.command])
             }
 
             ToolbarPillButton(
                 "Aa",
                 isActive: showTypographyPopover,
-                helpText: "Themes, font, text size, and spacing"
+                helpText: "Themes, font, text size, spacing, and highlight settings"
             ) {
+                typographyInitialTab = 0
                 showTypographyPopover.toggle()
             }
             .popover(isPresented: $showTypographyPopover, arrowEdge: .bottom) {
@@ -412,6 +526,33 @@ struct EPUBReaderScreen: View {
             }
 
             Menu {
+                if isCompact {
+                    Button("Bookmark Current Spot (⌘B)") {
+                        addBookmarkAtCurrentLocation()
+                        sidebarTab = .bookmarks
+                        showSidebar = true
+                    }
+                    .keyboardShortcut("b", modifiers: [.command])
+
+                    Button("Search in Book (⌘F)") {
+                        sidebarTab = .search
+                        showSidebar = true
+                    }
+                    .keyboardShortcut("f", modifiers: [.command])
+                    Divider()
+                }
+
+                Button("Dictionary & Translation…") {
+                    showToolsPopover = true
+                }
+
+                Button("Highlight Appearance…") {
+                    typographyInitialTab = 1
+                    showTypographyPopover = true
+                }
+
+                Divider()
+
                 Button("Smaller Text (⌘-)") {
                     appearance.fontScale = max(80, appearance.fontScale - 10)
                 }
@@ -441,15 +582,46 @@ struct EPUBReaderScreen: View {
             .fixedSize()
             .help("More reading options")
             .accessibilityLabel("More reading options")
+            .popover(isPresented: $showToolsPopover, arrowEdge: .bottom) {
+                ReadingToolsPopover(
+                    fetchVisibleText: { completion in
+                        webBridge.webView?.extractText(
+                            script: "document.body ? document.body.innerText : ''",
+                            completion: completion
+                        )
+                    },
+                    fetchSelection: { completion in
+                        webBridge.webView?.extractText(
+                            script: "window.getSelection ? window.getSelection().toString() : ''",
+                            completion: completion
+                        )
+                    },
+                    onStartSynchronizedReadAloud: {
+                        showToolsPopover = false
+                        startReadAloudFromChapter(fromTop: false)
+                    }
+                )
+            }
         }
     }
 
     private var typographyPopover: some View {
-        ReaderAppearancePopover(appearance: $appearance, showPublisherToggle: true)
+        ReaderAppearancePopover(
+            appearance: $appearance,
+            showPublisherToggle: true,
+            highlightStore: highlightStore,
+            initialTab: typographyInitialTab
+        )
+    }
+
+    private func exitReader() {
+        stopReadAloud()
+        finishReadingSession()
+        onBackToLibrary()
     }
 
     private func stepPageOrChapter(delta: Int, contents: EpubContents) {
-        if appearance.layoutMode.isPaged, let webView = webBridge.webView {
+        if effectiveAppearance.layoutMode.isPaged, let webView = webBridge.webView {
             EPUBWebView.evaluatePageTurn(delta: delta, in: webView) { boundaryDelta in
                 moveChapter(by: boundaryDelta, contents: contents, enterFromEnd: boundaryDelta < 0)
             }
@@ -461,9 +633,12 @@ struct EPUBReaderScreen: View {
     private func moveChapter(by offset: Int, contents: EpubContents, enterFromEnd: Bool) {
         let nextIndex = currentChapterIndex + offset
         guard contents.readingOrder.indices.contains(nextIndex) else { return }
+        if !pendingChapterAutoSpeak {
+            stopReadAloud()
+        }
         navigateToChapter(
             contents.readingOrder[nextIndex].href,
-            target: enterFromEnd && appearance.layoutMode.isPaged ? .chapterEnd() : nil
+            target: enterFromEnd && effectiveAppearance.layoutMode.isPaged ? .chapterEnd() : nil
         )
     }
 
@@ -615,6 +790,87 @@ struct EPUBReaderScreen: View {
             }
         }
     }
+
+    private func startReadAloudFromChapter(fromTop: Bool) {
+        guard let webView = webBridge.webView else { return }
+        webView.evaluateJavaScript(
+            EPUBSpeechScripts.extractChapterTextScript,
+            in: nil,
+            in: .defaultClient
+        ) { result in
+            guard case .success(let value) = result,
+                  let dict = value as? [String: Any],
+                  let text = dict["text"] as? String
+            else {
+                return
+            }
+            let visibleOffset = fromTop ? 0 : ((dict["visibleOffset"] as? Int) ?? 0)
+            let segments = SpeechService.buildSentenceSegments(from: text)
+            let startIdx = segments.firstIndex(where: { $0.endOffset > visibleOffset }) ?? 0
+            DispatchQueue.main.async {
+                self.speech.speak(segments: segments, startIndex: startIdx)
+            }
+        }
+    }
+
+    private func handleSpeechChapterCompleted() {
+        guard let contents else {
+            stopReadAloud()
+            return
+        }
+        let nextIndex = currentChapterIndex + 1
+        guard contents.readingOrder.indices.contains(nextIndex) else {
+            stopReadAloud()
+            return
+        }
+        pendingChapterAutoSpeak = true
+        navigateToChapter(contents.readingOrder[nextIndex].href, target: nil)
+    }
+
+    private func stopReadAloud() {
+        pendingChapterAutoSpeak = false
+        let clearOnStop = highlightStore.activeAppearance.clearHighlightOnStop
+        speech.stop()
+        if clearOnStop {
+            clearSpeechHighlight()
+        }
+    }
+
+    private func applySpeechHighlight(_ highlight: SpeechHighlightRange) {
+        guard let webView = webBridge.webView else { return }
+        let hl = highlightStore.activeAppearance
+        let bgCSS = hl.effectiveBackgroundCSS()
+        let fgCSS = hl.resolvedForegroundHex(themeBackgroundHex: appearance.theme.colors.background)
+        let script = EPUBSpeechScripts.applyHighlightScript(
+            startOffset: highlight.startOffset,
+            endOffset: highlight.endOffset,
+            backgroundCSS: bgCSS,
+            foregroundCSS: fgCSS,
+            scrollIntoView: highlight.scrollIntoView,
+            smoothScroll: !reduceMotion
+        )
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { _ in }
+    }
+
+    private func syncHighlightStyleOnly() {
+        guard let webView = webBridge.webView else { return }
+        let hl = highlightStore.activeAppearance
+        let bgCSS = hl.effectiveBackgroundCSS()
+        let fgCSS = hl.resolvedForegroundHex(themeBackgroundHex: appearance.theme.colors.background)
+        let script = EPUBSpeechScripts.updateHighlightStyleScript(
+            backgroundCSS: bgCSS,
+            foregroundCSS: fgCSS
+        )
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { _ in }
+    }
+
+    private func clearSpeechHighlight() {
+        webBridge.webView?.evaluateJavaScript(
+            EPUBSpeechScripts.clearHighlightScript,
+            in: nil,
+            in: .defaultClient
+        ) { _ in }
+    }
 }
 
 private final class ReaderWKWebView: WKWebView {
@@ -677,13 +933,15 @@ private struct EPUBWebView: NSViewRepresentable {
     let bridge: WebViewControllerBridge
     let onLocationChanged: (EPUBLocationSnapshot) -> Void
     let onPageBoundary: (Int) -> Void
+    var onChapterLoaded: (() -> Void)? = nil
 
     func makeCoordinator() -> NavigationCoordinator {
         NavigationCoordinator(
             appearance: appearance,
             restoreTarget: restoreTarget,
             onLocationChanged: onLocationChanged,
-            onPageBoundary: onPageBoundary
+            onPageBoundary: onPageBoundary,
+            onChapterLoaded: onChapterLoaded
         )
     }
 
@@ -736,6 +994,7 @@ private struct EPUBWebView: NSViewRepresentable {
         context.coordinator.restoreTarget = restoreTarget
         context.coordinator.onLocationChanged = onLocationChanged
         context.coordinator.onPageBoundary = onPageBoundary
+        context.coordinator.onChapterLoaded = onChapterLoaded
         webView.isPagedMode = appearance.layoutMode.isPaged
         webView.underPageBackgroundColor = appearance.theme.nsBackgroundColor
         bridge.webView = webView
@@ -879,18 +1138,21 @@ private struct EPUBWebView: NSViewRepresentable {
         var restoreTarget: EPUBLocationRestoreTarget?
         var onLocationChanged: (EPUBLocationSnapshot) -> Void
         var onPageBoundary: (Int) -> Void
+        var onChapterLoaded: (() -> Void)?
         private var lastAppliedTargetID: UUID?
 
         init(
             appearance: EPUBReaderAppearance,
             restoreTarget: EPUBLocationRestoreTarget?,
             onLocationChanged: @escaping (EPUBLocationSnapshot) -> Void,
-            onPageBoundary: @escaping (Int) -> Void
+            onPageBoundary: @escaping (Int) -> Void,
+            onChapterLoaded: (() -> Void)?
         ) {
             self.appearance = appearance
             self.restoreTarget = restoreTarget
             self.onLocationChanged = onLocationChanged
             self.onPageBoundary = onPageBoundary
+            self.onChapterLoaded = onChapterLoaded
         }
 
         func applyAppearance(to webView: WKWebView) {
@@ -1006,6 +1268,7 @@ private struct EPUBWebView: NSViewRepresentable {
             if let target = restoreTarget, lastAppliedTargetID != target.id {
                 applyRestoreTarget(target, to: webView)
             }
+            onChapterLoaded?()
         }
 
         func webView(

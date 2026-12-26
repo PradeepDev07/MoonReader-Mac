@@ -35,7 +35,7 @@ private enum CBZFitMode: String, CaseIterable, Identifiable {
 
 struct CBZReaderScreen: View {
     let book: BookRecord
-    @Environment(\.dismiss) private var dismiss
+    let onBackToLibrary: () -> Void
 
     @State private var contents: CbzContents?
     @State private var currentIndex = 0
@@ -45,54 +45,72 @@ struct CBZReaderScreen: View {
     @State private var rightImage: NSImage?
     @State private var errorMessage: String?
     @State private var sessionStartedAt = Date()
+    @State private var viewportWidth: CGFloat = 1140
+
+    private var sizeClass: ReaderSizeClass {
+        ReaderSizeClass(width: viewportWidth)
+    }
+
+    private var isCompact: Bool {
+        sizeClass == .compact
+    }
 
     var body: some View {
-        Group {
-            if let contents {
-                VStack(spacing: 0) {
-                    controls(contents: contents)
-                    Divider()
-                    pageCanvas
-                    Divider()
-                    ReaderFooterBar(
-                        leadingText: contents.title,
-                        detailItems: [
-                            "\(progressPercent(contents: contents))% complete",
-                            "Page \(currentIndex + 1) of \(contents.pages.count)"
-                        ]
-                    )
+        GeometryReader { proxy in
+            Group {
+                if let contents {
+                    VStack(spacing: 0) {
+                        controls(contents: contents)
+                        Divider()
+                        pageCanvas
+                        Divider()
+                        ReaderFooterBar(
+                            leadingText: contents.title,
+                            detailItems: [
+                                "\(progressPercent(contents: contents))% complete",
+                                "Page \(currentIndex + 1) of \(contents.pages.count)"
+                            ]
+                        )
+                    }
+                } else if let errorMessage {
+                    VStack(spacing: 0) {
+                        ReaderToolbarBar {
+                            ToolbarPillButton("Library", systemImage: "chevron.left", helpText: "Back to Library (Esc)") {
+                                exitReader()
+                            }
+                            .keyboardShortcut(.escape, modifiers: [])
+                        } center: {
+                            Text(book.title).font(.headline).lineLimit(1)
+                        } trailing: {
+                            EmptyView()
+                        }
+                        Divider()
+                        MoonReaderErrorState(
+                            title: "Could Not Open CBZ",
+                            message: errorMessage,
+                            systemImage: "photo.on.rectangle.angled",
+                            retryTitle: "Back to Library",
+                            retryAction: exitReader
+                        )
+                    }
+                } else {
+                    MoonReaderLoadingState(message: "Loading comic…")
                 }
-            } else if let errorMessage {
-                MoonReaderErrorState(
-                    title: "Could Not Open CBZ",
-                    message: errorMessage,
-                    systemImage: "photo.on.rectangle.angled",
-                    retryTitle: "Close",
-                    retryAction: { dismiss() }
-                )
-            } else {
-                MoonReaderLoadingState(message: "Loading comic…")
             }
+            .onAppear { viewportWidth = proxy.size.width }
+            .onChange(of: proxy.size.width) { newWidth in viewportWidth = newWidth }
         }
         .navigationTitle(book.title)
-        .frame(
-            minWidth: MoonReaderMetrics.readerSheetMinWidth,
-            minHeight: MoonReaderMetrics.readerSheetMinHeight
-        )
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close") {
-                    finishSession()
-                    dismiss()
-                }
-                .keyboardShortcut(.escape, modifiers: [])
-            }
-        }
         .onAppear {
             sessionStartedAt = Date()
             loadArchive()
         }
         .onDisappear(perform: finishSession)
+    }
+
+    private func exitReader() {
+        finishSession()
+        onBackToLibrary()
     }
 
     @ViewBuilder
@@ -142,6 +160,26 @@ struct CBZReaderScreen: View {
 
     private func controls(contents: CbzContents) -> some View {
         ReaderToolbarBar {
+            if isCompact {
+                ToolbarIconButton(
+                    title: "Back to Library",
+                    systemImage: "chevron.left",
+                    helpText: "Back to Library (Esc)"
+                ) {
+                    exitReader()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+            } else {
+                ToolbarPillButton("Library", systemImage: "chevron.left", helpText: "Back to Library (Esc)") {
+                    exitReader()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+            }
+
+            Divider()
+                .frame(height: 16)
+                .padding(.horizontal, MoonReaderSpacing.xxs)
+
             ToolbarIconButton(
                 title: "Previous Page",
                 systemImage: "chevron.left",

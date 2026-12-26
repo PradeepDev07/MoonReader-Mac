@@ -16,18 +16,62 @@ extension WKWebView {
     }
 }
 
+enum SpeechHighlightMode: String, Codable, CaseIterable, Identifiable {
+    case sentence = "Sentence"
+    case word = "Word"
+
+    var id: String { rawValue }
+}
+
+struct SpeechSentenceSegment: Identifiable, Equatable {
+    let id: Int
+    let text: String
+    let startOffset: Int
+    let endOffset: Int
+}
+
+struct SpeechHighlightRange: Equatable {
+    let startOffset: Int
+    let endOffset: Int
+    let sentenceIndex: Int
+    let scrollIntoView: Bool
+}
+
 final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    static let speedPresets: [Double] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+
     @Published private(set) var isSpeaking = false
     @Published private(set) var isPaused = false
+    @Published private(set) var segments: [SpeechSentenceSegment] = []
+    @Published private(set) var currentSegmentIndex = 0
     @Published private(set) var currentSnippet = ""
-    @Published var rate: Double = 1.0
-    @Published var selectedVoiceIdentifier: String = AVSpeechSynthesisVoice(language: "en-US")?.identifier ?? ""
+    @Published private(set) var activeHighlight: SpeechHighlightRange?
+    @Published var autoScroll = true
+    @Published var highlightMode: SpeechHighlightMode = .sentence
+    @Published var rate: Double {
+        didSet { defaults.set(rate, forKey: rateKey) }
+    }
+    @Published var selectedVoiceIdentifier: String {
+        didSet { defaults.set(selectedVoiceIdentifier, forKey: voiceKey) }
+    }
 
+    var onChapterCompleted: (() -> Void)?
+
+    private let defaults: UserDefaults
+    private let rateKey = "moonreader.tts.rate"
+    private let voiceKey = "moonreader.tts.voiceIdentifier"
     private let synthesizer = AVSpeechSynthesizer()
-    private var chunks: [String] = []
-    private var chunkIndex = 0
+    private var currentUtterance: AVSpeechUtterance?
+    private var isTransitioningUtterance = false
 
-    override init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let savedRate = defaults.double(forKey: rateKey)
+        self.rate = savedRate > 0 ? savedRate : 1.0
+        let savedVoice = defaults.string(forKey: voiceKey)
+            ?? AVSpeechSynthesisVoice(language: "en-US")?.identifier
+            ?? ""
+        self.selectedVoiceIdentifier = savedVoice
         super.init()
         synthesizer.delegate = self
     }
@@ -36,15 +80,32 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         AVSpeechSynthesisVoice.speechVoices().sorted { $0.name < $1.name }
     }
 
+    var currentVoiceLanguageSupported: Bool {
+        guard !selectedVoiceIdentifier.isEmpty else { return true }
+        return AVSpeechSynthesisVoice(identifier: selectedVoiceIdentifier) != nil
+    }
+
+    var progressFraction: Double {
+        guard !segments.isEmpty else { return 0 }
+        return Double(currentSegmentIndex + 1) / Double(segments.count)
+    }
+
     func speak(text: String) {
-        stop()
-        let prepared = Self.chunkText(text)
-        guard !prepared.isEmpty else { return }
-        chunks = prepared
-        chunkIndex = 0
+        let built = Self.buildSentenceSegments(from: text)
+        speak(segments: built, startIndex: 0)
+    }
+
+    func speak(segments newSegments: [SpeechSentenceSegment], startIndex: Int = 0) {
+        stopInternal(clearSegments: false)
+        guard !newSegments.isEmpty else {
+            stop()
+            return
+        }
+        segments = newSegments
+        currentSegmentIndex = max(0, min(newSegments.count - 1, startIndex))
         isSpeaking = true
         isPaused = false
-        enqueueCurrentChunk()
+        enqueueCurrentSegment()
     }
 
     func togglePause() {
@@ -58,63 +119,205 @@ final class SpeechService: NSObject, ObservableObject, AVSpeechSynthesizerDelega
         }
     }
 
-    func stop() {
-        synthesizer.stopSpeaking(at: .immediate)
-        chunks = []
-        chunkIndex = 0
-        isSpeaking = false
+    func stepSentence(by delta: Int) {
+        guard isSpeaking, !segments.isEmpty else { return }
+        let target = max(0, min(segments.count - 1, currentSegmentIndex + delta))
+        stopInternal(clearSegments: false)
+        currentSegmentIndex = target
+        isSpeaking = true
         isPaused = false
-        currentSnippet = ""
+        enqueueCurrentSegment()
     }
 
-    private func enqueueCurrentChunk() {
-        guard chunks.indices.contains(chunkIndex) else {
+    func stop() {
+        stopInternal(clearSegments: true)
+    }
+
+    func applyRate(_ newRate: Double) {
+        rate = newRate
+        if isSpeaking && !isPaused {
+            let idx = currentSegmentIndex
+            stopInternal(clearSegments: false)
+            currentSegmentIndex = idx
+            isSpeaking = true
+            isPaused = false
+            enqueueCurrentSegment()
+        }
+    }
+
+    private func stopInternal(clearSegments: Bool) {
+        isTransitioningUtterance = true
+        currentUtterance = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        isTransitioningUtterance = false
+        if clearSegments {
+            segments = []
+            currentSegmentIndex = 0
+            isSpeaking = false
+            isPaused = false
+            currentSnippet = ""
+            activeHighlight = nil
+        }
+    }
+
+    private func enqueueCurrentSegment() {
+        guard segments.indices.contains(currentSegmentIndex) else {
+            let finishedHandler = onChapterCompleted
             stop()
+            finishedHandler?()
             return
         }
-        let chunk = chunks[chunkIndex]
-        currentSnippet = String(chunk.prefix(120))
-        let utterance = AVSpeechUtterance(string: chunk)
+        let segment = segments[currentSegmentIndex]
+        currentSnippet = String(segment.text.prefix(140))
+        activeHighlight = SpeechHighlightRange(
+            startOffset: segment.startOffset,
+            endOffset: segment.endOffset,
+            sentenceIndex: currentSegmentIndex,
+            scrollIntoView: autoScroll
+        )
+
+        let utterance = AVSpeechUtterance(string: segment.text)
         if !selectedVoiceIdentifier.isEmpty,
            let voice = AVSpeechSynthesisVoice(identifier: selectedVoiceIdentifier) {
             utterance.voice = voice
         }
-        let normalizedRate = Float(max(0.35, min(2.0, rate)))
+        let normalizedRate = Float(max(0.35, min(2.2, rate)))
         let defaultRate = AVSpeechUtteranceDefaultSpeechRate
         utterance.rate = max(
             AVSpeechUtteranceMinimumSpeechRate,
             min(AVSpeechUtteranceMaximumSpeechRate, defaultRate * normalizedRate)
         )
+        currentUtterance = utterance
         synthesizer.speak(utterance)
+    }
+
+    func speechSynthesizer(
+        _ synthesizer: AVSpeechSynthesizer,
+        willSpeakRangeOfSpeechString characterRange: NSRange,
+        utterance: AVSpeechUtterance
+    ) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  self.isSpeaking,
+                  self.currentUtterance === utterance,
+                  self.segments.indices.contains(self.currentSegmentIndex)
+            else { return }
+
+            guard self.highlightMode == .word else { return }
+            let segment = self.segments[self.currentSegmentIndex]
+            let wordStart = segment.startOffset + characterRange.location
+            let wordEnd = min(segment.endOffset, wordStart + characterRange.length)
+            if wordEnd > wordStart {
+                self.activeHighlight = SpeechHighlightRange(
+                    startOffset: wordStart,
+                    endOffset: wordEnd,
+                    sentenceIndex: self.currentSegmentIndex,
+                    scrollIntoView: false
+                )
+            }
+        }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.isSpeaking else { return }
-            self.chunkIndex += 1
-            self.enqueueCurrentChunk()
+            guard let self,
+                  self.isSpeaking,
+                  !self.isTransitioningUtterance,
+                  self.currentUtterance === utterance
+            else { return }
+
+            if self.currentSegmentIndex + 1 < self.segments.count {
+                self.currentSegmentIndex += 1
+                self.enqueueCurrentSegment()
+            } else {
+                self.currentUtterance = nil
+                self.onChapterCompleted?()
+            }
+        }
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isTransitioningUtterance, self.currentUtterance === utterance else { return }
+            self.currentUtterance = nil
+            self.isSpeaking = false
+            self.isPaused = false
+        }
+    }
+
+    /// Build exact UTF-16 offset sentence segments matching DOM/NSString character positions.
+    static func buildSentenceSegments(from text: String, maxSegmentUTF16Length: Int = 450) -> [SpeechSentenceSegment] {
+        let ns = text as NSString
+        guard ns.length > 0 else { return [] }
+
+        var rawSpans: [(text: String, start: Int, end: Int)] = []
+        ns.enumerateSubstrings(
+            in: NSRange(location: 0, length: ns.length),
+            options: [.bySentences]
+        ) { _, substringRange, _, _ in
+            guard substringRange.length > 0 else { return }
+            var start = substringRange.location
+            var end = substringRange.location + substringRange.length
+            let ws = CharacterSet.whitespacesAndNewlines
+            while start < end {
+                let codeUnit = ns.character(at: start)
+                if let scalar = UnicodeScalar(codeUnit), ws.contains(scalar) {
+                    start += 1
+                } else {
+                    break
+                }
+            }
+            while end > start {
+                let codeUnit = ns.character(at: end - 1)
+                if let scalar = UnicodeScalar(codeUnit), ws.contains(scalar) {
+                    end -= 1
+                } else {
+                    break
+                }
+            }
+            guard end > start else { return }
+            let sub = ns.substring(with: NSRange(location: start, length: end - start))
+            if end - start <= maxSegmentUTF16Length {
+                rawSpans.append((sub, start, end))
+            } else {
+                var cursor = start
+                while cursor < end {
+                    let limit = min(end, cursor + maxSegmentUTF16Length)
+                    var splitAt = limit
+                    if limit < end {
+                        let searchRange = NSRange(location: cursor, length: limit - cursor)
+                        let spaceRange = ns.rangeOfCharacter(from: .whitespacesAndNewlines, options: .backwards, range: searchRange)
+                        if spaceRange.location != NSNotFound && spaceRange.location > cursor + 40 {
+                            splitAt = spaceRange.location
+                        }
+                    }
+                    let slice = ns.substring(with: NSRange(location: cursor, length: splitAt - cursor))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !slice.isEmpty {
+                        rawSpans.append((slice, cursor, splitAt))
+                    }
+                    cursor = splitAt
+                    while cursor < end,
+                          let scalar = UnicodeScalar(ns.character(at: cursor)),
+                          ws.contains(scalar) {
+                        cursor += 1
+                    }
+                }
+            }
+        }
+
+        return rawSpans.enumerated().map { index, span in
+            SpeechSentenceSegment(
+                id: index,
+                text: span.text,
+                startOffset: span.start,
+                endOffset: span.end
+            )
         }
     }
 
     static func chunkText(_ text: String, maxLength: Int = 650) -> [String] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        var result: [String] = []
-        var current = ""
-        for sentence in trimmed.split(whereSeparator: { $0 == "\n" || $0 == "." || $0 == "!" || $0 == "?" }) {
-            let piece = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-            if piece.isEmpty { continue }
-            if current.count + piece.count + 2 > maxLength, !current.isEmpty {
-                result.append(current)
-                current = piece
-            } else {
-                current = current.isEmpty ? piece : current + ". " + piece
-            }
-        }
-        if !current.isEmpty {
-            result.append(current)
-        }
-        return result
+        buildSentenceSegments(from: text, maxSegmentUTF16Length: maxLength).map(\.text)
     }
 }
 
@@ -221,10 +424,237 @@ enum TranslationAdapter {
     }
 }
 
+struct AudioPlaybackBar: View {
+    @ObservedObject var speech: SpeechService
+    let chapterTitle: String
+    let isCompact: Bool
+    let activeHighlightHex: String
+    let onOpenHighlightSettings: () -> Void
+    let onStopAndClear: () -> Void
+
+    @State private var isCollapsed = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            if isCollapsed {
+                HStack(spacing: MoonReaderSpacing.sm) {
+                    Button {
+                        speech.togglePause()
+                    } label: {
+                        Image(systemName: speech.isPaused ? "play.fill" : "pause.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+
+                    Text(chapterTitle)
+                        .font(MoonReaderTypography.captionMeta)
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    Text("\(speech.currentSegmentIndex + 1)/\(max(1, speech.segments.count))")
+                        .font(MoonReaderTypography.numericCaption)
+                        .foregroundStyle(.secondary)
+
+                    Button {
+                        isCollapsed = false
+                    } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Expand audio controls")
+
+                    Button(action: onStopAndClear) {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Stop read aloud")
+                }
+                .padding(.horizontal, MoonReaderSpacing.lg)
+                .padding(.vertical, MoonReaderSpacing.xs)
+                .background(.bar)
+            } else {
+                VStack(spacing: MoonReaderSpacing.xs) {
+                    ProgressView(value: speech.progressFraction)
+                        .progressViewStyle(.linear)
+                        .controlSize(.mini)
+
+                    HStack(spacing: isCompact ? MoonReaderSpacing.xs : MoonReaderSpacing.md) {
+                        ToolbarIconButton(
+                            title: "Previous Sentence",
+                            systemImage: "backward.frame.fill",
+                            isDisabled: speech.currentSegmentIndex == 0,
+                            helpText: "Previous sentence (⌘⇧←)"
+                        ) {
+                            speech.stepSentence(by: -1)
+                        }
+                        .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
+
+                        Button {
+                            speech.togglePause()
+                        } label: {
+                            Image(systemName: speech.isPaused ? "play.fill" : "pause.fill")
+                                .frame(width: 24, height: 22)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .keyboardShortcut("p", modifiers: [.command, .shift])
+                        .help(speech.isPaused ? "Resume Read Aloud (⌘⇧P)" : "Pause Read Aloud (⌘⇧P)")
+                        .accessibilityLabel(speech.isPaused ? "Resume Read Aloud" : "Pause Read Aloud")
+
+                        ToolbarIconButton(
+                            title: "Next Sentence",
+                            systemImage: "forward.frame.fill",
+                            isDisabled: speech.currentSegmentIndex >= max(0, speech.segments.count - 1),
+                            helpText: "Next sentence (⌘⇧→)"
+                        ) {
+                            speech.stepSentence(by: 1)
+                        }
+                        .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
+
+                        ToolbarIconButton(
+                            title: "Stop Read Aloud",
+                            systemImage: "stop.fill",
+                            helpText: "Stop playback"
+                        ) {
+                            onStopAndClear()
+                        }
+
+                        if !isCompact {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(chapterTitle)
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                Text("Sentence \(speech.currentSegmentIndex + 1) of \(max(1, speech.segments.count))")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: 220, alignment: .leading)
+                        }
+
+                        Spacer(minLength: MoonReaderSpacing.xs)
+
+                        Menu {
+                            ForEach(SpeechService.speedPresets, id: \.self) { speed in
+                                Button {
+                                    speech.applyRate(speed)
+                                } label: {
+                                    HStack {
+                                        Text(Self.speedLabel(speed))
+                                        if abs(speech.rate - speed) < 0.01 {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(Self.speedLabel(speech.rate))
+                                .font(MoonReaderTypography.numericCaption)
+                                .padding(.horizontal, MoonReaderSpacing.xs)
+                                .padding(.vertical, 3)
+                                .background(RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerSmall).fill(MoonReaderColors.subtleFill))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Playback speed")
+
+                        Menu {
+                            Section("Highlight Mode") {
+                                ForEach(SpeechHighlightMode.allCases) { mode in
+                                    Button {
+                                        speech.highlightMode = mode
+                                    } label: {
+                                        HStack {
+                                            Text(mode.rawValue)
+                                            if speech.highlightMode == mode {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Divider()
+                            Toggle("Auto-Scroll Active Sentence", isOn: $speech.autoScroll)
+                            Divider()
+                            Menu("Voice") {
+                                ForEach(speech.availableVoices.prefix(35), id: \.identifier) { voice in
+                                    Button {
+                                        speech.selectedVoiceIdentifier = voice.identifier
+                                    } label: {
+                                        HStack {
+                                            Text("\(voice.name) (\(voice.language))")
+                                            if speech.selectedVoiceIdentifier == voice.identifier {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "waveform.and.magnifyingglass")
+                                .font(.system(size: 13))
+                                .frame(minWidth: 26, minHeight: 26)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Voice and highlight options")
+
+                        Button(action: onOpenHighlightSettings) {
+                            Circle()
+                                .fill(HighlightHexValidator.validate(activeHighlightHex).swatchColor)
+                                .frame(width: 14, height: 14)
+                                .overlay(Circle().stroke(MoonReaderColors.hairlineBorder, lineWidth: 1))
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Highlight Appearance settings")
+                        .accessibilityLabel("Highlight Appearance settings")
+
+                        Button {
+                            isCollapsed = true
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Collapse audio bar")
+                    }
+                    .padding(.horizontal, MoonReaderSpacing.lg)
+                    .padding(.bottom, MoonReaderSpacing.xs)
+                }
+                .background(.bar)
+            }
+        }
+    }
+
+    private static func speedLabel(_ speed: Double) -> String {
+        if speed == 1.0 { return "1×" }
+        if speed == 2.0 { return "2×" }
+        if speed == 1.5 { return "1.5×" }
+        return String(format: "%.2g×", speed)
+    }
+}
+
+private extension HighlightHexValidator.ValidationResult {
+    var swatchColor: Color {
+        switch self {
+        case .valid(_, let rgba): return rgba.swiftUIColor
+        case .invalid: return HighlightPreset.softAmber.hexRGBAFallback
+        }
+    }
+}
+
+private extension HighlightPreset {
+    var hexRGBAFallback: Color {
+        Color(red: 0.42, green: 0.33, blue: 0.16)
+    }
+}
+
 private enum ReadingToolTab: String, CaseIterable, Identifiable {
-    case speak = "Read Aloud"
     case dictionary = "Dictionary"
     case translate = "Translate"
+    case voice = "Read Aloud"
 
     var id: String { rawValue }
 }
@@ -232,10 +662,11 @@ private enum ReadingToolTab: String, CaseIterable, Identifiable {
 struct ReadingToolsPopover: View {
     let fetchVisibleText: (@escaping (String) -> Void) -> Void
     let fetchSelection: (@escaping (String) -> Void) -> Void
+    var onStartSynchronizedReadAloud: (() -> Void)? = nil
 
-    @StateObject private var speech = SpeechService()
+    @StateObject private var fallbackSpeech = SpeechService()
     @StateObject private var translationSettings = TranslationSettingsStore()
-    @State private var selectedTab: ReadingToolTab = .speak
+    @State private var selectedTab: ReadingToolTab = .dictionary
     @State private var lookupTerm = ""
     @State private var dictionaryDefinition: String?
     @State private var translationInput = ""
@@ -245,7 +676,7 @@ struct ReadingToolsPopover: View {
     @State private var isTranslating = false
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: MoonReaderSpacing.sm) {
             Picker("Tool", selection: $selectedTab) {
                 ForEach(ReadingToolTab.allCases) { tab in
                     Text(tab.rawValue).tag(tab)
@@ -254,12 +685,12 @@ struct ReadingToolsPopover: View {
             .pickerStyle(.segmented)
 
             switch selectedTab {
-            case .speak:
-                speakTab
             case .dictionary:
                 dictionaryTab
             case .translate:
                 translateTab
+            case .voice:
+                speakTab
             }
         }
         .padding(MoonReaderSpacing.md)
@@ -277,52 +708,53 @@ struct ReadingToolsPopover: View {
     }
 
     private var speakTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Button(speech.isSpeaking ? (speech.isPaused ? "Resume" : "Pause") : "Read Page") {
-                    if speech.isSpeaking {
-                        speech.togglePause()
-                    } else {
-                        fetchVisibleText { text in
-                            speech.speak(text: text)
-                        }
-                    }
+        VStack(alignment: .leading, spacing: MoonReaderSpacing.sm) {
+            if let onStartSynchronizedReadAloud {
+                Button("Start Synchronized Read Aloud") {
+                    onStartSynchronizedReadAloud()
                 }
                 .buttonStyle(.borderedProminent)
+                Text("Speaks from the active page or chapter and highlights each spoken sentence.")
+                    .font(MoonReaderTypography.captionMeta)
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Button(fallbackSpeech.isSpeaking ? (fallbackSpeech.isPaused ? "Resume" : "Pause") : "Read Page") {
+                        if fallbackSpeech.isSpeaking {
+                            fallbackSpeech.togglePause()
+                        } else {
+                            fetchVisibleText { text in
+                                fallbackSpeech.speak(text: text)
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
 
-                if speech.isSpeaking {
-                    Button("Stop") {
-                        speech.stop()
+                    if fallbackSpeech.isSpeaking {
+                        Button("Stop") {
+                            fallbackSpeech.stop()
+                        }
+                    }
+                    Spacer()
+                }
+
+                Picker("Speed", selection: $fallbackSpeech.rate) {
+                    ForEach(SpeechService.speedPresets, id: \.self) { speed in
+                        Text("\(speed, specifier: "%.2g")×").tag(speed)
                     }
                 }
-                Spacer()
-            }
 
-            HStack {
-                Text("Speed")
-                Slider(value: $speech.rate, in: 0.5...1.8, step: 0.1)
-                Text(String(format: "%.1fx", speech.rate))
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 34)
-            }
-
-            Picker("Voice", selection: $speech.selectedVoiceIdentifier) {
-                ForEach(speech.availableVoices.prefix(30), id: \.identifier) { voice in
-                    Text("\(voice.name) (\(voice.language))").tag(voice.identifier)
+                Picker("Voice", selection: $fallbackSpeech.selectedVoiceIdentifier) {
+                    ForEach(fallbackSpeech.availableVoices.prefix(30), id: \.identifier) { voice in
+                        Text("\(voice.name) (\(voice.language))").tag(voice.identifier)
+                    }
                 }
-            }
-
-            if !speech.currentSnippet.isEmpty {
-                Text(speech.currentSnippet)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
             }
         }
     }
 
     private var dictionaryTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: MoonReaderSpacing.sm) {
             HStack {
                 TextField("Word to define (offline)…", text: $lookupTerm)
                     .textFieldStyle(.roundedBorder)
@@ -350,7 +782,7 @@ struct ReadingToolsPopover: View {
     }
 
     private var translateTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: MoonReaderSpacing.sm) {
             TextField("Text to translate…", text: $translationInput)
                 .textFieldStyle(.roundedBorder)
 

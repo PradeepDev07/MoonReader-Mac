@@ -93,6 +93,22 @@ enum EPUBPageWidth: String, CaseIterable, Identifiable {
     }
 }
 
+enum EPUBTextAlignment: String, CaseIterable, Identifiable {
+    case natural = "Default"
+    case left = "Left"
+    case justify = "Justify"
+
+    var id: String { rawValue }
+
+    var cssValue: String? {
+        switch self {
+        case .natural: return nil
+        case .left: return "left"
+        case .justify: return "justify"
+        }
+    }
+}
+
 enum EPUBLayoutMode: String, CaseIterable, Identifiable {
     case continuous = "Scroll"
     case paginated = "Single Page"
@@ -129,14 +145,38 @@ enum EPUBLayoutMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum ReaderSizeClass: Equatable {
+    case compact
+    case medium
+    case wide
+
+    init(width: CGFloat) {
+        if width < MoonReaderMetrics.readerCompactWidthThreshold {
+            self = .compact
+        } else if width < MoonReaderMetrics.readerWideWidthThreshold {
+            self = .medium
+        } else {
+            self = .wide
+        }
+    }
+
+    var allowsTwoPage: Bool {
+        self == .wide
+    }
+}
+
 struct EPUBReaderAppearance: Equatable {
     var theme: EPUBReaderTheme = .light
     var fontFamily: EPUBFontFamily = .publisher
     var fontScale: Int = 100
     var lineSpacing: Double = 1.65
+    var paragraphSpacingEm: Double = 0.85
+    var textAlignment: EPUBTextAlignment = .natural
     var pageWidth: EPUBPageWidth = .standard
     var layoutMode: EPUBLayoutMode = .continuous
     var usePublisherFormatting: Bool = false
+    var brightness: Double = 1.0
+    var isCompactViewport: Bool = false
 
     init() {}
 
@@ -153,6 +193,14 @@ struct EPUBReaderAppearance: Equatable {
         self.lineSpacing = corePreferences.lineSpacing
         self.pageWidth = EPUBPageWidth(rawValue: corePreferences.pageWidth) ?? .standard
         self.layoutMode = EPUBLayoutMode(coreMode: corePreferences.layoutMode)
+    }
+
+    func effectiveLayoutMode(forWidth width: CGFloat) -> EPUBLayoutMode {
+        let sizeClass = ReaderSizeClass(width: width)
+        if layoutMode == .twoPage && !sizeClass.allowsTwoPage {
+            return .paginated
+        }
+        return layoutMode
     }
 
     func toCorePreferences(bookId: String) -> BookPreferences {
@@ -172,11 +220,18 @@ struct EPUBReaderAppearance: Equatable {
         let colors = theme.colors
         let fontRule = (!usePublisherFormatting ? fontFamily.cssFontFamily : nil)
             .map { "font-family: \($0) !important;" } ?? ""
+        let alignRule = (!usePublisherFormatting ? textAlignment.cssValue : nil)
+            .map { "text-align: \($0) !important;" } ?? ""
         let lineHeight = String(format: "%.2f", lineSpacing)
+        let paraMargin = String(format: "%.2fem", paragraphSpacingEm)
+        let horizontalPad = isCompactViewport ? "1.1rem" : "3rem"
+        let columnGap = isCompactViewport ? "2.2rem" : "6rem"
+        let columnSubtract = isCompactViewport ? "2.2rem" : "6rem"
 
         let layoutCSS: String
         switch layoutMode {
         case .continuous:
+            let sidePad = isCompactViewport ? "1rem" : "max(1.5rem, 5vw)"
             layoutCSS = """
             html, body {
                 height: auto !important;
@@ -186,7 +241,7 @@ struct EPUBReaderAppearance: Equatable {
             body {
                 max-width: \(pageWidth.maxWidthCSS) !important;
                 margin: 0 auto !important;
-                padding: 2.25rem max(1.5rem, 5vw) !important;
+                padding: 2rem \(sidePad) !important;
                 box-sizing: border-box !important;
                 column-count: auto !important;
                 column-width: auto !important;
@@ -201,10 +256,10 @@ struct EPUBReaderAppearance: Equatable {
             body {
                 height: calc(100vh - 3.5rem) !important;
                 margin: 0 !important;
-                padding: 1.75rem 3rem !important;
+                padding: 1.75rem \(horizontalPad) !important;
                 box-sizing: border-box !important;
-                column-width: calc(100vw - 6rem) !important;
-                column-gap: 6rem !important;
+                column-width: calc(100vw - \(columnSubtract)) !important;
+                column-gap: \(columnGap) !important;
                 column-fill: auto !important;
                 max-width: none !important;
             }
@@ -253,8 +308,9 @@ struct EPUBReaderAppearance: Equatable {
         \(layoutCSS)
         p, li, blockquote {
             line-height: \(lineHeight) !important;
-            margin-bottom: 0.85em;
+            margin-bottom: \(paraMargin);
             \(fontRule)
+            \(alignRule)
         }
         h1, h2, h3, h4 {
             line-height: 1.3 !important;

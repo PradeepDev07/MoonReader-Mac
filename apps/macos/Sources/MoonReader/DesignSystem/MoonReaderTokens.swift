@@ -62,13 +62,11 @@ enum MoonReaderMetrics {
     static let controlMinHitSize: CGFloat = 28
     static let readerToolbarMinHeight: CGFloat = 44
 
-    static let mainWindowMinWidth: CGFloat = 980
-    static let mainWindowMinHeight: CGFloat = 660
+    static let mainWindowMinWidth: CGFloat = 680
+    static let mainWindowMinHeight: CGFloat = 520
 
-    static let readerSheetMinWidth: CGFloat = 920
-    static let readerSheetIdealWidth: CGFloat = 1140
-    static let readerSheetMinHeight: CGFloat = 640
-    static let readerSheetIdealHeight: CGFloat = 780
+    static let readerCompactWidthThreshold: CGFloat = 760
+    static let readerWideWidthThreshold: CGFloat = 1080
 
     static let readerSidebarMinWidth: CGFloat = 230
     static let readerSidebarIdealWidth: CGFloat = 264

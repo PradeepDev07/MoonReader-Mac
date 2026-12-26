@@ -36,6 +36,7 @@ struct AllBooksView: View {
 
     let onImport: () -> Void
     let onOpenBook: (BookRecord) -> Void
+    var onOpenInNewWindow: ((BookRecord) -> Void)? = nil
     let onAddToCollection: (BookRecord, CollectionRecord) -> Void
     let onManageTags: (BookRecord) -> Void
     let onRemoveBook: (BookRecord) -> Void
@@ -188,6 +189,11 @@ struct AllBooksView: View {
     private func bookContextMenu(for book: BookRecord) -> some View {
         Button("Read") {
             onOpenBook(book)
+        }
+        if let onOpenInNewWindow {
+            Button("Open in New Window") {
+                onOpenInNewWindow(book)
+            }
         }
         Menu("Add to Collection") {
             if collections.isEmpty {

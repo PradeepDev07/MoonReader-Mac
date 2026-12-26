@@ -53,7 +53,7 @@ private final class PDFViewBridge: ObservableObject {
 
 struct PDFReaderScreen: View {
     let book: BookRecord
-    @Environment(\.dismiss) private var dismiss
+    let onBackToLibrary: () -> Void
 
     @State private var document: PDFDocument?
     @State private var errorMessage: String?
@@ -61,6 +61,7 @@ struct PDFReaderScreen: View {
     @State private var pageCount = 1
     @State private var displayLayout: PDFReaderDisplayLayout = .singleContinuous
     @State private var showSidebar = true
+    @State private var didApplyInitialSizeRule = false
     @State private var sidebarTab: PDFSidebarTab = .thumbnails
     @State private var outlineRows: [PDFOutlineRow] = []
 
@@ -75,9 +76,29 @@ struct PDFReaderScreen: View {
     @State private var editingNoteText = ""
     @State private var isNoteSheetPresented = false
     @State private var showToolsPopover = false
+    @State private var showHighlightSettings = false
 
     @State private var sessionStartedAt = Date()
+    @State private var viewportWidth: CGFloat = 1140
+    @State private var speechPageIndex = 0
+
     @StateObject private var bridge = PDFViewBridge()
+    @StateObject private var speech = SpeechService()
+    @StateObject private var highlightStore: HighlightAppearanceStore
+
+    init(book: BookRecord, onBackToLibrary: @escaping () -> Void) {
+        self.book = book
+        self.onBackToLibrary = onBackToLibrary
+        _highlightStore = StateObject(wrappedValue: HighlightAppearanceStore(bookID: book.id))
+    }
+
+    private var sizeClass: ReaderSizeClass {
+        ReaderSizeClass(width: viewportWidth)
+    }
+
+    private var isCompact: Bool {
+        sizeClass == .compact
+    }
 
     private let paletteColors: [(name: String, hex: String)] = [
         ("Yellow", "#FFE066"),
@@ -87,79 +108,162 @@ struct PDFReaderScreen: View {
     ]
 
     var body: some View {
-        Group {
-            if let document {
-                VStack(spacing: 0) {
-                    toolbarControls(document: document)
-                    Divider()
-                    HStack(spacing: 0) {
-                        if showSidebar {
-                            sidebar(document: document)
-                                .frame(
-                                    minWidth: MoonReaderMetrics.readerSidebarMinWidth,
-                                    idealWidth: MoonReaderMetrics.readerSidebarIdealWidth,
-                                    maxWidth: MoonReaderMetrics.readerSidebarMaxWidth
-                                )
-                                .background(MoonReaderColors.sidebarSurface)
-                            Divider()
-                        }
-                        PDFKitContainerView(
-                            document: document,
-                            displayLayout: displayLayout,
-                            isInkMode: isInkMode,
-                            inkColorHex: selectedColorHex,
-                            bridge: bridge,
-                            onPageChanged: { pageIdx in
-                                currentPageIndex = pageIdx
-                                persistReadingPosition(pageIndex: pageIdx)
-                            },
-                            onInkStrokeFinished: { pageIdx, bounds, stroke in
-                                saveInkAnnotation(pageIndex: pageIdx, bounds: bounds, stroke: stroke)
-                            }
-                        )
-                    }
-                    Divider()
-                    statusBar
+        GeometryReader { proxy in
+            Group {
+                if let document {
+                    readerWorkspace(document: document)
+                } else if let errorMessage {
+                    errorWorkspace(message: errorMessage)
+                } else {
+                    MoonReaderLoadingState(message: "Opening PDF…")
                 }
-            } else if let errorMessage {
-                MoonReaderErrorState(
-                    title: "Could Not Open PDF",
-                    message: errorMessage,
-                    systemImage: "doc.richtext",
-                    retryTitle: "Close",
-                    retryAction: { dismiss() }
-                )
-            } else {
-                MoonReaderLoadingState(message: "Opening PDF…")
+            }
+            .onAppear {
+                viewportWidth = proxy.size.width
+                if !didApplyInitialSizeRule {
+                    didApplyInitialSizeRule = true
+                    if ReaderSizeClass(width: proxy.size.width) == .compact {
+                        showSidebar = false
+                    }
+                }
+            }
+            .onChange(of: proxy.size.width) { newWidth in
+                viewportWidth = newWidth
             }
         }
         .navigationTitle(book.title)
-        .frame(
-            minWidth: MoonReaderMetrics.readerSheetMinWidth,
-            minHeight: MoonReaderMetrics.readerSheetMinHeight
-        )
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close") {
-                    finishReadingSession()
-                    dismiss()
-                }
-                .keyboardShortcut(.escape, modifiers: [])
-            }
-        }
         .sheet(isPresented: $isNoteSheetPresented) {
             noteEditorSheet
         }
         .onAppear {
             sessionStartedAt = Date()
+            speech.onChapterCompleted = {
+                advancePdfSpeechPage()
+            }
             loadDocument()
         }
-        .onDisappear(perform: finishReadingSession)
+        .onDisappear {
+            stopPdfReadAloud()
+            finishReadingSession()
+        }
+        .onChange(of: speech.activeHighlight) { newHighlight in
+            if let newHighlight {
+                highlightPdfSpeechRange(newHighlight)
+            } else if highlightStore.activeAppearance.clearHighlightOnStop {
+                bridge.pdfView?.highlightedSelections = nil
+            }
+        }
+        .onChange(of: highlightStore.globalAppearance) { _ in
+            if let current = speech.activeHighlight {
+                highlightPdfSpeechRange(current)
+            }
+        }
+        .onChange(of: highlightStore.bookOverride) { _ in
+            if let current = speech.activeHighlight {
+                highlightPdfSpeechRange(current)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func readerWorkspace(document: PDFDocument) -> some View {
+        VStack(spacing: 0) {
+            toolbarControls(document: document)
+            Divider()
+            HStack(spacing: 0) {
+                if showSidebar {
+                    sidebar(document: document)
+                        .frame(
+                            minWidth: isCompact ? 190 : MoonReaderMetrics.readerSidebarMinWidth,
+                            idealWidth: isCompact ? 210 : MoonReaderMetrics.readerSidebarIdealWidth,
+                            maxWidth: isCompact ? 240 : MoonReaderMetrics.readerSidebarMaxWidth
+                        )
+                        .background(MoonReaderColors.sidebarSurface)
+                    Divider()
+                }
+                PDFKitContainerView(
+                    document: document,
+                    displayLayout: displayLayout,
+                    isInkMode: isInkMode,
+                    inkColorHex: selectedColorHex,
+                    bridge: bridge,
+                    onPageChanged: { pageIdx in
+                        currentPageIndex = pageIdx
+                        persistReadingPosition(pageIndex: pageIdx)
+                    },
+                    onInkStrokeFinished: { pageIdx, bounds, stroke in
+                        saveInkAnnotation(pageIndex: pageIdx, bounds: bounds, stroke: stroke)
+                    }
+                )
+            }
+
+            if speech.isSpeaking {
+                AudioPlaybackBar(
+                    speech: speech,
+                    chapterTitle: "Page \(speechPageIndex + 1) of \(max(1, pageCount))",
+                    isCompact: isCompact,
+                    activeHighlightHex: highlightStore.activeAppearance.highlightHex,
+                    onOpenHighlightSettings: { showHighlightSettings = true },
+                    onStopAndClear: stopPdfReadAloud
+                )
+                .popover(isPresented: $showHighlightSettings, arrowEdge: .top) {
+                    ScrollView {
+                        HighlightAppearanceEditor(store: highlightStore, theme: .dark)
+                            .padding(MoonReaderSpacing.lg)
+                    }
+                    .frame(maxHeight: 460)
+                    .frame(width: 332)
+                }
+            }
+
+            Divider()
+            statusBar
+        }
+    }
+
+    @ViewBuilder
+    private func errorWorkspace(message: String) -> some View {
+        VStack(spacing: 0) {
+            ReaderToolbarBar {
+                ToolbarPillButton("Library", systemImage: "chevron.left", helpText: "Back to Library (Esc)") {
+                    exitReader()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+            } center: {
+                Text(book.title).font(.headline).lineLimit(1)
+            } trailing: {
+                EmptyView()
+            }
+            Divider()
+            MoonReaderErrorState(
+                title: "Could Not Open PDF",
+                message: message,
+                systemImage: "doc.richtext",
+                retryTitle: "Back to Library",
+                retryAction: exitReader
+            )
+        }
     }
 
     @ViewBuilder
     private func toolbarControls(document: PDFDocument) -> some View {
         ReaderToolbarBar {
+            if isCompact {
+                ToolbarIconButton(
+                    title: "Back to Library",
+                    systemImage: "chevron.left",
+                    helpText: "Back to Library (Esc)"
+                ) {
+                    exitReader()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+            } else {
+                ToolbarPillButton("Library", systemImage: "chevron.left", helpText: "Back to Library (Esc)") {
+                    exitReader()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+            }
+
             ToolbarIconButton(
                 title: "Toggle Sidebar",
                 systemImage: "sidebar.left",
@@ -295,10 +399,23 @@ struct PDFReaderScreen: View {
             .keyboardShortcut("=", modifiers: [.command])
 
             ToolbarIconButton(
+                title: speech.isSpeaking ? (speech.isPaused ? "Resume Read Aloud" : "Pause Read Aloud") : "Read Aloud",
+                systemImage: speech.isSpeaking ? "speaker.wave.2.fill" : "speaker.wave.2",
+                isActive: speech.isSpeaking,
+                helpText: "Synchronized PDF Read Aloud"
+            ) {
+                if speech.isSpeaking {
+                    speech.togglePause()
+                } else {
+                    startPdfReadAloud(atPage: currentPageIndex)
+                }
+            }
+
+            ToolbarIconButton(
                 title: "Reading Tools",
-                systemImage: "speaker.wave.2",
+                systemImage: "character.book.closed",
                 isActive: showToolsPopover,
-                helpText: "Read aloud, offline dictionary, and translation"
+                helpText: "Offline dictionary and translation"
             ) {
                 showToolsPopover.toggle()
             }
@@ -309,6 +426,10 @@ struct PDFReaderScreen: View {
                     },
                     fetchSelection: { completion in
                         completion(bridge.pdfView?.currentSelection?.string ?? "")
+                    },
+                    onStartSynchronizedReadAloud: {
+                        showToolsPopover = false
+                        startPdfReadAloud(atPage: currentPageIndex)
                     }
                 )
             }
@@ -828,6 +949,75 @@ struct PDFReaderScreen: View {
         }
         if !document.write(to: url) {
             errorMessage = "Could not write annotated PDF copy."
+        }
+    }
+
+    private func exitReader() {
+        stopPdfReadAloud()
+        finishReadingSession()
+        onBackToLibrary()
+    }
+
+    private func startPdfReadAloud(atPage pageIndex: Int) {
+        guard let document else { return }
+        var targetPage = max(0, min(document.pageCount - 1, pageIndex))
+        while targetPage < document.pageCount {
+            if let page = document.page(at: targetPage),
+               let text = page.string,
+               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let segments = SpeechService.buildSentenceSegments(from: text)
+                if !segments.isEmpty {
+                    speechPageIndex = targetPage
+                    if let pdfPage = document.page(at: targetPage) {
+                        bridge.pdfView?.go(to: pdfPage)
+                    }
+                    speech.speak(segments: segments, startIndex: 0)
+                    return
+                }
+            }
+            targetPage += 1
+        }
+        stopPdfReadAloud()
+    }
+
+    private func advancePdfSpeechPage() {
+        guard let document else {
+            stopPdfReadAloud()
+            return
+        }
+        let nextPage = speechPageIndex + 1
+        if nextPage < document.pageCount {
+            startPdfReadAloud(atPage: nextPage)
+        } else {
+            stopPdfReadAloud()
+        }
+    }
+
+    private func stopPdfReadAloud() {
+        let clearOnStop = highlightStore.activeAppearance.clearHighlightOnStop
+        speech.stop()
+        if clearOnStop {
+            bridge.pdfView?.highlightedSelections = nil
+        }
+    }
+
+    private func highlightPdfSpeechRange(_ highlight: SpeechHighlightRange) {
+        guard let document,
+              let pdfView = bridge.pdfView,
+              let page = document.page(at: speechPageIndex)
+        else { return }
+        let pageLen = (page.string as NSString?)?.length ?? 0
+        let safeStart = max(0, min(pageLen, highlight.startOffset))
+        let safeLen = max(0, min(pageLen - safeStart, highlight.endOffset - safeStart))
+        guard safeLen > 0,
+              let selection = page.selection(for: NSRange(location: safeStart, length: safeLen))
+        else { return }
+
+        let hl = highlightStore.activeAppearance
+        selection.color = hl.highlightRGBA.nsColor.withAlphaComponent(hl.effectiveAlpha)
+        pdfView.highlightedSelections = [selection]
+        if highlight.scrollIntoView {
+            pdfView.go(to: selection)
         }
     }
 

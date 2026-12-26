@@ -5,7 +5,9 @@ import WebKit
 
 struct DocumentReaderScreen: View {
     let book: BookRecord
-    @Environment(\.dismiss) private var dismiss
+    let onBackToLibrary: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("moonreader.defaultReaderTheme") private var defaultThemeRaw = "Light"
     @AppStorage("moonreader.defaultReaderLayout") private var defaultLayoutRaw = "Continuous"
     @AppStorage("moonreader.defaultReaderFontSize") private var defaultFontScale = 100
@@ -17,6 +19,7 @@ struct DocumentReaderScreen: View {
     @State private var showSidebar = false
     @State private var showSearchPopover = false
     @State private var showTypographyPopover = false
+    @State private var typographyInitialTab = 0
     @State private var showToolsPopover = false
 
     @State private var searchQuery = ""
@@ -25,97 +28,178 @@ struct DocumentReaderScreen: View {
     @State private var restoreScrollFraction: Double = 0
     @State private var currentScrollFraction: Double = 0
     @State private var sessionStartedAt = Date()
+    @State private var viewportWidth: CGFloat = 1140
+
     @StateObject private var bridge = DocumentWebBridge()
+    @StateObject private var speech = SpeechService()
+    @StateObject private var highlightStore: HighlightAppearanceStore
+
+    init(book: BookRecord, onBackToLibrary: @escaping () -> Void) {
+        self.book = book
+        self.onBackToLibrary = onBackToLibrary
+        _highlightStore = StateObject(wrappedValue: HighlightAppearanceStore(bookID: book.id))
+    }
+
+    private var sizeClass: ReaderSizeClass {
+        ReaderSizeClass(width: viewportWidth)
+    }
+
+    private var isCompact: Bool {
+        sizeClass == .compact
+    }
+
+    private var effectiveAppearance: EPUBReaderAppearance {
+        var copy = appearance
+        copy.layoutMode = appearance.effectiveLayoutMode(forWidth: viewportWidth)
+        copy.isCompactViewport = isCompact
+        return copy
+    }
 
     var body: some View {
-        Group {
-            if let rendered {
-                VStack(spacing: 0) {
-                    controlsBar(rendered: rendered)
-                    Divider()
-                    HStack(spacing: 0) {
-                        if showSidebar {
-                            sidebar(rendered: rendered)
-                                .frame(
-                                    minWidth: MoonReaderMetrics.readerSidebarMinWidth,
-                                    idealWidth: MoonReaderMetrics.readerSidebarIdealWidth,
-                                    maxWidth: MoonReaderMetrics.readerSidebarMaxWidth
-                                )
-                                .background(MoonReaderColors.sidebarSurface)
-                            Divider()
-                        }
-                        ReflowableHTMLWebView(
-                            htmlBody: rendered.htmlBody,
-                            appearance: appearance,
-                            restoreScrollFraction: restoreScrollFraction,
-                            anchorID: restoreAnchorID,
-                            searchQuery: activeSearchTarget,
-                            bridge: bridge,
-                            onScrollFractionChanged: { fraction in
-                                currentScrollFraction = fraction
-                                _ = try? saveReadingPosition(
-                                    bookId: book.id,
-                                    spineIndex: 0,
-                                    chapterHref: "document",
-                                    anchor: "",
-                                    quote: "",
-                                    scrollFraction: fraction
-                                )
+        GeometryReader { proxy in
+            Group {
+                if let rendered {
+                    VStack(spacing: 0) {
+                        controlsBar(rendered: rendered)
+                        Divider()
+                        HStack(spacing: 0) {
+                            if showSidebar {
+                                sidebar(rendered: rendered)
+                                    .frame(
+                                        minWidth: isCompact ? 190 : MoonReaderMetrics.readerSidebarMinWidth,
+                                        idealWidth: isCompact ? 210 : MoonReaderMetrics.readerSidebarIdealWidth,
+                                        maxWidth: isCompact ? 240 : MoonReaderMetrics.readerSidebarMaxWidth
+                                    )
+                                    .background(MoonReaderColors.sidebarSurface)
+                                Divider()
                             }
+                            ZStack {
+                                ReflowableHTMLWebView(
+                                    htmlBody: rendered.htmlBody,
+                                    appearance: effectiveAppearance,
+                                    restoreScrollFraction: restoreScrollFraction,
+                                    anchorID: restoreAnchorID,
+                                    searchQuery: activeSearchTarget,
+                                    bridge: bridge,
+                                    onScrollFractionChanged: { fraction in
+                                        currentScrollFraction = fraction
+                                        _ = try? saveReadingPosition(
+                                            bookId: book.id,
+                                            spineIndex: 0,
+                                            chapterHref: "document",
+                                            anchor: "",
+                                            quote: "",
+                                            scrollFraction: fraction
+                                        )
+                                    }
+                                )
+
+                                if appearance.brightness < 0.999 {
+                                    Color.black
+                                        .opacity(max(0, min(0.55, 1.0 - appearance.brightness)))
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                        }
+
+                        if speech.isSpeaking {
+                            AudioPlaybackBar(
+                                speech: speech,
+                                chapterTitle: rendered.title ?? book.title,
+                                isCompact: isCompact,
+                                activeHighlightHex: highlightStore.activeAppearance.highlightHex,
+                                onOpenHighlightSettings: {
+                                    typographyInitialTab = 1
+                                    showTypographyPopover = true
+                                },
+                                onStopAndClear: stopReadAloud
+                            )
+                        }
+
+                        Divider()
+                        ReaderFooterBar(
+                            leadingText: [rendered.title ?? book.title, rendered.author ?? book.author]
+                                .compactMap { $0 }
+                                .filter { !$0.isEmpty }
+                                .joined(separator: " · "),
+                            detailItems: [
+                                "\(Int((currentScrollFraction * 100).rounded()))% read",
+                                book.format.displayName
+                            ]
                         )
                     }
-                    Divider()
-                    ReaderFooterBar(
-                        leadingText: [rendered.title ?? book.title, rendered.author ?? book.author]
-                            .compactMap { $0 }
-                            .filter { !$0.isEmpty }
-                            .joined(separator: " · "),
-                        detailItems: [
-                            "\(Int((currentScrollFraction * 100).rounded()))% read",
-                            book.format.displayName
-                        ]
-                    )
+                } else if let errorMessage {
+                    VStack(spacing: 0) {
+                        ReaderToolbarBar {
+                            ToolbarPillButton("Library", systemImage: "chevron.left", helpText: "Back to Library (Esc)") {
+                                exitReader()
+                            }
+                            .keyboardShortcut(.escape, modifiers: [])
+                        } center: {
+                            Text(book.title).font(.headline).lineLimit(1)
+                        } trailing: {
+                            EmptyView()
+                        }
+                        Divider()
+                        MoonReaderErrorState(
+                            title: "Could Not Open Document",
+                            message: errorMessage,
+                            systemImage: "doc.text",
+                            retryTitle: "Back to Library",
+                            retryAction: exitReader
+                        )
+                    }
+                } else {
+                    MoonReaderLoadingState(message: "Rendering document…")
                 }
-            } else if let errorMessage {
-                MoonReaderErrorState(
-                    title: "Could Not Open Document",
-                    message: errorMessage,
-                    systemImage: "doc.text",
-                    retryTitle: "Close",
-                    retryAction: { dismiss() }
-                )
-            } else {
-                MoonReaderLoadingState(message: "Rendering document…")
             }
+            .onAppear { viewportWidth = proxy.size.width }
+            .onChange(of: proxy.size.width) { newWidth in viewportWidth = newWidth }
         }
         .navigationTitle(book.title)
-        .frame(
-            minWidth: MoonReaderMetrics.readerSheetMinWidth,
-            minHeight: MoonReaderMetrics.readerSheetMinHeight
-        )
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close") {
-                    finishReadingSession()
-                    dismiss()
-                }
-                .keyboardShortcut(.escape, modifiers: [])
-            }
-        }
         .onAppear {
             sessionStartedAt = Date()
             loadDocument()
         }
-        .onDisappear(perform: finishReadingSession)
+        .onDisappear {
+            stopReadAloud()
+            finishReadingSession()
+        }
         .onChange(of: appearance) { newValue in
             guard hasLoadedPreferences else { return }
             _ = try? saveBookPreferences(prefs: newValue.toCorePreferences(bookId: book.id))
+            syncHighlightStyleOnly()
         }
+        .onChange(of: speech.activeHighlight) { newHighlight in
+            if let newHighlight {
+                applySpeechHighlight(newHighlight)
+            } else if highlightStore.activeAppearance.clearHighlightOnStop {
+                clearSpeechHighlight()
+            }
+        }
+        .onChange(of: highlightStore.globalAppearance) { _ in syncHighlightStyleOnly() }
+        .onChange(of: highlightStore.bookOverride) { _ in syncHighlightStyleOnly() }
     }
 
     @ViewBuilder
     private func controlsBar(rendered: RenderedDocument) -> some View {
         ReaderToolbarBar {
+            if isCompact {
+                ToolbarIconButton(
+                    title: "Back to Library",
+                    systemImage: "chevron.left",
+                    helpText: "Back to Library (Esc)"
+                ) {
+                    exitReader()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+            } else {
+                ToolbarPillButton("Library", systemImage: "chevron.left", helpText: "Back to Library (Esc)") {
+                    exitReader()
+                }
+                .keyboardShortcut(.escape, modifiers: [])
+            }
+
             ToolbarIconButton(
                 title: "Toggle Contents",
                 systemImage: "sidebar.left",
@@ -127,17 +211,32 @@ struct DocumentReaderScreen: View {
         } center: {
             Picker("Layout Mode", selection: $appearance.layoutMode) {
                 ForEach(EPUBLayoutMode.allCases) { mode in
-                    Image(systemName: mode.symbol)
-                        .help(mode.rawValue)
-                        .accessibilityLabel(mode.rawValue)
-                        .tag(mode)
+                    if mode != .twoPage || sizeClass.allowsTwoPage {
+                        Image(systemName: mode.symbol)
+                            .help(mode.rawValue)
+                            .accessibilityLabel(mode.rawValue)
+                            .tag(mode)
+                    }
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 118)
-            .help("Reading layout: Scroll, Single Page, or Two-Page Spread")
+            .frame(width: sizeClass.allowsTwoPage ? 118 : 82)
+            .help("Reading layout")
         } trailing: {
+            ToolbarIconButton(
+                title: speech.isSpeaking ? (speech.isPaused ? "Resume Read Aloud" : "Pause Read Aloud") : "Read Aloud",
+                systemImage: speech.isSpeaking ? "speaker.wave.2.fill" : "speaker.wave.2",
+                isActive: speech.isSpeaking,
+                helpText: "Synchronized Read Aloud"
+            ) {
+                if speech.isSpeaking {
+                    speech.togglePause()
+                } else {
+                    startReadAloud()
+                }
+            }
+
             ToolbarIconButton(
                 title: "Find in Document",
                 systemImage: "magnifyingglass",
@@ -164,43 +263,32 @@ struct DocumentReaderScreen: View {
                 .padding(MoonReaderSpacing.md)
             }
 
-            ToolbarIconButton(
-                title: "Reading Tools",
-                systemImage: "speaker.wave.2",
-                isActive: showToolsPopover,
-                helpText: "Read aloud, offline dictionary, and translation"
-            ) {
-                showToolsPopover.toggle()
-            }
-            .popover(isPresented: $showToolsPopover, arrowEdge: .bottom) {
-                ReadingToolsPopover(
-                    fetchVisibleText: { completion in
-                        bridge.webView?.extractText(
-                            script: "document.body ? document.body.innerText : ''",
-                            completion: completion
-                        )
-                    },
-                    fetchSelection: { completion in
-                        bridge.webView?.extractText(
-                            script: "window.getSelection ? window.getSelection().toString() : ''",
-                            completion: completion
-                        )
-                    }
-                )
-            }
-
             ToolbarPillButton(
                 "Aa",
                 isActive: showTypographyPopover,
-                helpText: "Theme, font, text size, and spacing"
+                helpText: "Theme, font, text size, spacing, and highlight settings"
             ) {
+                typographyInitialTab = 0
                 showTypographyPopover.toggle()
             }
             .popover(isPresented: $showTypographyPopover, arrowEdge: .bottom) {
-                ReaderAppearancePopover(appearance: $appearance, showPublisherToggle: false)
+                ReaderAppearancePopover(
+                    appearance: $appearance,
+                    showPublisherToggle: false,
+                    highlightStore: highlightStore,
+                    initialTab: typographyInitialTab
+                )
             }
 
             Menu {
+                Button("Dictionary & Translation…") {
+                    showToolsPopover = true
+                }
+                Button("Highlight Appearance…") {
+                    typographyInitialTab = 1
+                    showTypographyPopover = true
+                }
+                Divider()
                 Button("Smaller Text (⌘-)") {
                     appearance.fontScale = max(80, appearance.fontScale - 10)
                 }
@@ -221,7 +309,93 @@ struct DocumentReaderScreen: View {
             .fixedSize()
             .help("More options")
             .accessibilityLabel("More options")
+            .popover(isPresented: $showToolsPopover, arrowEdge: .bottom) {
+                ReadingToolsPopover(
+                    fetchVisibleText: { completion in
+                        bridge.webView?.extractText(
+                            script: "document.body ? document.body.innerText : ''",
+                            completion: completion
+                        )
+                    },
+                    fetchSelection: { completion in
+                        bridge.webView?.extractText(
+                            script: "window.getSelection ? window.getSelection().toString() : ''",
+                            completion: completion
+                        )
+                    },
+                    onStartSynchronizedReadAloud: {
+                        showToolsPopover = false
+                        startReadAloud()
+                    }
+                )
+            }
         }
+    }
+
+    private func exitReader() {
+        stopReadAloud()
+        finishReadingSession()
+        onBackToLibrary()
+    }
+
+    private func startReadAloud() {
+        guard let webView = bridge.webView else { return }
+        webView.evaluateJavaScript(
+            EPUBSpeechScripts.extractChapterTextScript,
+            in: nil,
+            in: .defaultClient
+        ) { result in
+            guard case .success(let value) = result,
+                  let dict = value as? [String: Any],
+                  let text = dict["text"] as? String
+            else { return }
+            let visibleOffset = (dict["visibleOffset"] as? Int) ?? 0
+            let segments = SpeechService.buildSentenceSegments(from: text)
+            let startIdx = segments.firstIndex(where: { $0.endOffset > visibleOffset }) ?? 0
+            DispatchQueue.main.async {
+                self.speech.speak(segments: segments, startIndex: startIdx)
+            }
+        }
+    }
+
+    private func stopReadAloud() {
+        let clearOnStop = highlightStore.activeAppearance.clearHighlightOnStop
+        speech.stop()
+        if clearOnStop {
+            clearSpeechHighlight()
+        }
+    }
+
+    private func applySpeechHighlight(_ highlight: SpeechHighlightRange) {
+        guard let webView = bridge.webView else { return }
+        let hl = highlightStore.activeAppearance
+        let script = EPUBSpeechScripts.applyHighlightScript(
+            startOffset: highlight.startOffset,
+            endOffset: highlight.endOffset,
+            backgroundCSS: hl.effectiveBackgroundCSS(),
+            foregroundCSS: hl.resolvedForegroundHex(themeBackgroundHex: appearance.theme.colors.background),
+            scrollIntoView: highlight.scrollIntoView,
+            smoothScroll: !reduceMotion
+        )
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { _ in }
+    }
+
+    private func syncHighlightStyleOnly() {
+        guard let webView = bridge.webView else { return }
+        let hl = highlightStore.activeAppearance
+        let script = EPUBSpeechScripts.updateHighlightStyleScript(
+            backgroundCSS: hl.effectiveBackgroundCSS(),
+            foregroundCSS: hl.resolvedForegroundHex(themeBackgroundHex: appearance.theme.colors.background)
+        )
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { _ in }
+    }
+
+    private func clearSpeechHighlight() {
+        bridge.webView?.evaluateJavaScript(
+            EPUBSpeechScripts.clearHighlightScript,
+            in: nil,
+            in: .defaultClient
+        ) { _ in }
     }
 
     private func sidebar(rendered: RenderedDocument) -> some View {

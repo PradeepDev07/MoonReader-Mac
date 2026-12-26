@@ -4,9 +4,14 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct ReaderSession: Identifiable {
+struct ReaderSession: Identifiable, Equatable {
     let id: String
     let book: BookRecord
+}
+
+enum AppRoute: Equatable {
+    case library
+    case reader(ReaderSession)
 }
 
 private struct TagManagerTarget: Identifiable {
@@ -14,10 +19,33 @@ private struct TagManagerTarget: Identifiable {
     let book: BookRecord
 }
 
+struct ReaderWorkspaceSwitchView: View {
+    let book: BookRecord
+    let onBackToLibrary: () -> Void
+
+    var body: some View {
+        Group {
+            switch book.format {
+            case .epub:
+                EPUBReaderScreen(book: book, onBackToLibrary: onBackToLibrary)
+            case .pdf:
+                PDFReaderScreen(book: book, onBackToLibrary: onBackToLibrary)
+            case .cbz:
+                CBZReaderScreen(book: book, onBackToLibrary: onBackToLibrary)
+            case .text, .markdown, .html, .fb2, .rtf, .docx, .odt:
+                DocumentReaderScreen(book: book, onBackToLibrary: onBackToLibrary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 struct RootView: View {
     @AppStorage("moonreader.appAppearance") private var appAppearanceRaw = AppAppearancePreference.system.rawValue
     @AppStorage("moonreader.libraryViewMode") private var viewModeRaw = LibraryViewMode.grid.rawValue
+    @Environment(\.openWindow) private var openWindow
 
+    @State private var route: AppRoute = .library
     @State private var selection: NavigationItem? = .library
     @State private var coreInfo = appInfo()
     @State private var books: [BookRecord] = []
@@ -42,7 +70,6 @@ struct RootView: View {
     @State private var importTotal = 0
     @State private var currentImportDetail = ""
     @State private var importCancellation: ImportCancellation?
-    @State private var activeReaderSession: ReaderSession?
 
     @State private var readingHistory: [ReadingHistoryEntry] = []
     @State private var readingStats: ReadingStatistics?
@@ -80,18 +107,14 @@ struct RootView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            sidebarList
-        } detail: {
-            detailContent
-        }
-        .searchable(
-            text: $searchText,
-            placement: .toolbar,
-            prompt: "Search books or authors"
-        )
-        .toolbar {
-            libraryToolbarItems
+        Group {
+            switch route {
+            case .library:
+                libraryWorkspace
+            case .reader(let session):
+                ReaderWorkspaceSwitchView(book: session.book, onBackToLibrary: closeReader)
+                    .id(session.id)
+            }
         }
         .preferredColorScheme(preferredAppearance.preferredColorScheme)
         .onAppear(perform: refreshLibrary)
@@ -120,28 +143,6 @@ struct RootView: View {
         .sheet(isPresented: $isSmartCollectionEditorPresented) {
             SmartCollectionEditorSheet(tags: tags, onCreated: refreshLibrary)
         }
-        .sheet(item: $activeReaderSession, onDismiss: refreshLibrary) { session in
-            let book = session.book
-            NavigationStack {
-                switch book.format {
-                case .epub:
-                    EPUBReaderScreen(book: book)
-                case .pdf:
-                    PDFReaderScreen(book: book)
-                case .cbz:
-                    CBZReaderScreen(book: book)
-                case .text, .markdown, .html, .fb2, .rtf, .docx, .odt:
-                    DocumentReaderScreen(book: book)
-                }
-            }
-            .frame(
-                minWidth: MoonReaderMetrics.readerSheetMinWidth,
-                idealWidth: MoonReaderMetrics.readerSheetIdealWidth,
-                minHeight: MoonReaderMetrics.readerSheetMinHeight,
-                idealHeight: MoonReaderMetrics.readerSheetIdealHeight
-            )
-            .preferredColorScheme(preferredAppearance.preferredColorScheme)
-        }
         .confirmationDialog(
             "Remove Book from Library?",
             isPresented: Binding(
@@ -163,9 +164,25 @@ struct RootView: View {
             Text("“\(pendingRemovalBook?.title ?? "This book")” will be removed from MoonReader's library. Your original file on disk will not be deleted.")
         }
         .safeAreaInset(edge: .bottom) {
-            if isImporting {
+            if isImporting && route == .library {
                 importProgressView
             }
+        }
+    }
+
+    private var libraryWorkspace: some View {
+        NavigationSplitView {
+            sidebarList
+        } detail: {
+            detailContent
+        }
+        .searchable(
+            text: $searchText,
+            placement: .toolbar,
+            prompt: "Search books or authors"
+        )
+        .toolbar {
+            libraryToolbarItems
         }
     }
 
@@ -226,6 +243,7 @@ struct RootView: View {
                 selectedBookID: $selectedBookID,
                 onImport: importBooks,
                 onOpenBook: openBook,
+                onOpenInNewWindow: openInNewWindow,
                 onAddToCollection: add,
                 onManageTags: openTagManager,
                 onRemoveBook: { book in pendingRemovalBook = book }
@@ -339,6 +357,9 @@ struct RootView: View {
                             openBook(book)
                         }
                         .keyboardShortcut("o", modifiers: [.command])
+                        Button("Open in New Window") {
+                            openInNewWindow(book)
+                        }
                         Divider()
                     }
                     Button("Find Duplicates…") {
@@ -384,10 +405,22 @@ struct RootView: View {
 
     private func openBook(_ book: BookRecord) {
         selectedBookID = book.id
-        activeReaderSession = ReaderSession(
-            id: "\(book.id)-\(UUID().uuidString)",
-            book: book
+        route = .reader(
+            ReaderSession(
+                id: "\(book.id)-\(UUID().uuidString)",
+                book: book
+            )
         )
+    }
+
+    private func openInNewWindow(_ book: BookRecord) {
+        selectedBookID = book.id
+        openWindow(id: "reader-window", value: book.id)
+    }
+
+    private func closeReader() {
+        route = .library
+        refreshLibrary()
     }
 
     private func openTagManager(for book: BookRecord) {
