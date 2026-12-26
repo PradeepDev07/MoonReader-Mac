@@ -92,7 +92,7 @@ struct RootView: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedContentTypes = ["epub", "pdf", "txt", "md", "markdown", "html", "htm"]
-            .compactMap { UTType(filenameExtension: $0, conformingTo: nil) }
+            .compactMap { UTType(filenameExtension: $0, conformingTo: .item) }
 
         guard panel.runModal() == .OK else { return }
 
