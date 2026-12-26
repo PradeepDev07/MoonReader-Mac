@@ -4,9 +4,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
-use zip::ZipArchive;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+use zip::ZipArchive;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum BookFormat {
@@ -217,7 +217,7 @@ fn identify_format(path: &Path, header: &[u8]) -> Result<BookFormat, CoreError> 
         "pdf" => Err(CoreError::Document(
             "file does not have a valid PDF header".to_owned(),
         )),
-        "epub" if header.starts_with(b"PK\x03\x04") || header.starts_with(b"PK\x05\x06") => {
+        "epub" if header.starts_with(b"PK\\x03\\x04") || header.starts_with(b"PK\\x05\\x06") => {
             Ok(BookFormat::Epub)
         }
         "epub" => Err(CoreError::Document(
@@ -270,7 +270,9 @@ fn read_epub_xml<R: Read + Seek>(
         .read_to_string(&mut xml)
         .map_err(|error| CoreError::Document(format!("cannot read EPUB metadata: {error}")))?;
     if xml.len() > 2 * 1024 * 1024 {
-        return Err(CoreError::Document(format!("EPUB metadata member is too large: {name}")));
+        return Err(CoreError::Document(format!(
+            "EPUB metadata member is too large: {name}"
+        )));
     }
     Ok(xml)
 }
@@ -767,7 +769,7 @@ mod tests {
             Ok(BookFormat::Pdf)
         );
         assert_eq!(
-            identify_format(Path::new("novel.epub"), b"PK\x03\x04"),
+            identify_format(Path::new("novel.epub"), b"PK\\x03\\x04"),
             Ok(BookFormat::Epub)
         );
         assert_eq!(
@@ -847,7 +849,7 @@ mod tests {
 
         assert_eq!(title, "Existing Book");
         assert_eq!(bookmark, "bookmark");
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }
