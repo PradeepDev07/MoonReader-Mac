@@ -59,3 +59,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build, sign, and verify DMG package
         run: bash scripts/package-macos.sh
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoonReader-Mac-arm64-dmg
+          path: dist/MoonReader-Mac-arm64.dmg
