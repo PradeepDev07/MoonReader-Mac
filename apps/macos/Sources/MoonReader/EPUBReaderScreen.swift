@@ -25,11 +25,17 @@ struct EPUBReaderScreen: View {
                     EPUBWebView(filePath: book.filePath, resourcePath: selectedHref)
                 }
             } else if let errorMessage {
-                ContentUnavailableView(
-                    "Could Not Open EPUB",
-                    systemImage: "book.closed",
-                    description: Text(errorMessage)
-                )
+                VStack(spacing: 12) {
+                    Image(systemName: "book.closed")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text("Could Not Open EPUB").font(.title2)
+                    Text(errorMessage)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ProgressView("Opening book…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
