@@ -660,10 +660,9 @@ pub fn list_books() -> Result<Vec<BookRecord>, CoreError> {
         .map_err(|error| CoreError::Storage(error.to_string()))
 }
 
-/// Update bibliographic fields extracted by a platform-native document reader.
-#[uniffi::export]
-pub fn update_book_metadata(
-    book_id: String,
+fn apply_book_metadata(
+    connection: &Connection,
+    book_id: &str,
     title: Option<String>,
     author: Option<String>,
     publisher: Option<String>,
@@ -685,7 +684,6 @@ pub fn update_book_metadata(
         ));
     }
 
-    let connection = open_database(&database_path()?)?;
     let changed = connection
         .execute(
             "UPDATE books
@@ -701,6 +699,19 @@ pub fn update_book_metadata(
         return Err(CoreError::InvalidInput("book was not found".to_owned()));
     }
     Ok(())
+}
+
+/// Update bibliographic fields extracted by a platform-native document reader.
+#[uniffi::export]
+pub fn update_book_metadata(
+    book_id: String,
+    title: Option<String>,
+    author: Option<String>,
+    publisher: Option<String>,
+    description: Option<String>,
+) -> Result<(), CoreError> {
+    let connection = open_database(&database_path()?)?;
+    apply_book_metadata(&connection, &book_id, title, author, publisher, description)
 }
 
 /// Persist an opaque, base64-encoded macOS security-scoped bookmark for a book.
@@ -1001,8 +1012,57 @@ pub fn remove_book(book_id: String) -> Result<(), CoreError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BookFormat, identify_format, open_database};
+    use super::{BookFormat, apply_book_metadata, identify_format, open_database};
     use std::path::Path;
+
+    #[test]
+    fn updates_document_metadata_without_erasing_existing_fields() {
+        let path = std::env::temp_dir().join(format!(
+            "moonreader-book-metadata-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let connection = open_database(&path).expect("database should open");
+        connection
+            .execute(
+                "INSERT INTO books(
+                    id, title, format, file_path, file_size, content_hash, imported_at,
+                    author, publisher, description, cover_path
+                 ) VALUES ('book-1', 'Filename', 'pdf', '/tmp/book.pdf', 10, 'hash', 1,
+                           NULL, 'Existing Publisher', NULL, NULL)",
+                [],
+            )
+            .expect("book fixture should insert");
+
+        apply_book_metadata(
+            &connection,
+            "book-1",
+            Some("  PDF Title  ".to_owned()),
+            Some("PDF Author".to_owned()),
+            None,
+            Some("PDF Subject".to_owned()),
+        )
+        .expect("metadata should update");
+
+        let metadata: (String, String, String, String) = connection
+            .query_row(
+                "SELECT title, author, publisher, description FROM books WHERE id = 'book-1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .expect("updated metadata should be readable");
+        assert_eq!(
+            metadata,
+            (
+                "PDF Title".to_owned(),
+                "PDF Author".to_owned(),
+                "Existing Publisher".to_owned(),
+                "PDF Subject".to_owned()
+            )
+        );
+
+        drop(connection);
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn extracts_epub_package_metadata() {
