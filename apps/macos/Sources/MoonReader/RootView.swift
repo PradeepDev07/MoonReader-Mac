@@ -7,6 +7,8 @@ struct RootView: View {
     @State private var selection: NavigationItem? = .library
     @State private var coreInfo = appInfo()
     @State private var books: [BookRecord] = []
+    @State private var collections: [CollectionRecord] = []
+    @State private var newCollectionName = ""
     @State private var scopedURLs: [String: URL] = [:]
     @State private var errorMessage: String?
 
@@ -24,7 +26,7 @@ struct RootView: View {
             case .recent:
                 EmptyStateView(title: "No recent books", systemImage: "clock")
             case .collections:
-                EmptyStateView(title: "No collections", systemImage: "square.grid.2x2")
+                collectionsContent
             case .settings:
                 CoreInfoView(info: coreInfo)
             }
@@ -85,6 +87,46 @@ struct RootView: View {
         }
     }
 
+    private var collectionsContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                TextField("New collection name", text: $newCollectionName)
+                    .textFieldStyle(.roundedBorder)
+                Button("Create") {
+                    createCollectionFromInput()
+                }
+                .disabled(newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if collections.isEmpty {
+                EmptyStateView(
+                    title: "No collections yet",
+                    systemImage: "square.grid.2x2",
+                    message: "Create collections to organise your reading library."
+                )
+            } else {
+                List(collections, id: \.id) { collection in
+                    Label(collection.name, systemImage: "folder")
+                }
+                .listStyle(.inset)
+            }
+            Spacer()
+        }
+        .padding()
+        .navigationTitle("Collections")
+    }
+
+    private func createCollectionFromInput() {
+        let name = newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        do {
+            _ = try createCollection(name: name)
+            newCollectionName = ""
+            refreshLibrary()
+        } catch {
+            errorMessage = "Could not create collection: \(error)"
+        }
+    }
+
     @MainActor
     private func importBooks() {
         let panel = NSOpenPanel()
@@ -128,6 +170,7 @@ struct RootView: View {
     private func refreshLibrary() {
         do {
             books = try listBooks()
+            collections = try listCollections()
             restoreSecurityScopedAccess(for: books)
         } catch {
             errorMessage = String(describing: error)
