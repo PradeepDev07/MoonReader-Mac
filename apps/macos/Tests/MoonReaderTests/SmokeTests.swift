@@ -145,15 +145,15 @@ final class SmokeTests: XCTestCase {
         let book = BookRecord(
             id: "book-99",
             title: "Sample Novel",
-            author: "Author",
             format: .epub,
             filePath: "/tmp/sample.epub",
             fileSize: 1024,
             contentHash: "abc",
-            coverPath: nil,
+            importedAt: 1,
+            author: "Author",
             publisher: nil,
             description: nil,
-            importedAt: 1
+            coverPath: nil
         )
         let session = ReaderSession(id: book.id, book: book)
         XCTAssertEqual(session.id, "book-99")

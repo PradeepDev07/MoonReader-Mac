@@ -21,8 +21,10 @@ MoonReader Mac is designed as a **local-first, offline-first** native macOS appl
 - Defense-in-depth Rust sanitizers (`sanitize_markup`, `sanitize_css`) strip `<script>`, `<iframe>`, `<object>`, `<embed>`, `<applet>`, `<base>`, `<meta http-equiv="refresh">`, `on*` event attributes, `javascript:`/`vbscript:`/`data:text/html` URIs, `expression(...)`, and remote `http(s)://` asset loads before bytes reach WebKit.
 - `WKNavigationDelegate` cancels any navigation outside `moonreader-epub://`.
 
-### 3. XML Safety (`roxmltree`)
-- All XML parsing (EPUB `container.xml`/OPF/NCX/nav, FB2, DOCX, ODT, OPDS Atom) uses pure-Rust `roxmltree`, which does not execute external DTD entities or allow entity-expansion ("billion laughs") attacks.
+### 3. XML Safety (`roxmltree` & `archive.rs`)
+- All XML parsing (EPUB `container.xml`/OPF/NCX/nav, FB2, DOCX, ODT, OPDS Atom) uses pure-Rust `roxmltree`, which never resolves external DTDs or fetches network/local resources, and enforces a bounded node limit (`500,000` nodes).
+- DTD declarations remain disabled (`allow_dtd: false`) on strict metadata containers (`META-INF/container.xml`, DOCX, ODT, and OPDS Atom feeds).
+- EPUB OPF/NCX/nav and FB2 XML pre-validate any DOCTYPE prolog and internal subset structurally before parsing: parameter entities (`<!ENTITY % ...>`), external entities (`SYSTEM`/`PUBLIC`), and recursive/chained entity expansion are rejected, and safe internal literal entities are bounded to `64` entries / `1024` bytes each (`16 KiB` total).
 
 ### 4. Original File Preservation & Backup Integrity (`library.rs`, `backup.rs`)
 - Original imported books are never overwritten or deleted. Annotations, bookmarks, reading positions, and preferences reside separately in SQLite (`~/Library/Application Support/MoonReader/database/moonreader.sqlite`).

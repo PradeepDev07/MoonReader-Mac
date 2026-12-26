@@ -1,8 +1,8 @@
 //! Safe, bounded parsers and HTML/image adapters for TXT, Markdown, HTML, CBZ, FB2, RTF, DOCX, and ODT.
 use crate::CoreError;
 use crate::archive::{
-    ArchiveLimits, SAFE_XML_OPTIONS, inspect_zip_file, parse_xml_with, prepare_safe_xml,
-    read_bounded_entry, validate_member_path,
+    ArchiveLimits, SAFE_DTD_XML_OPTIONS, STRICT_XML_OPTIONS, inspect_zip_file, parse_xml_strict,
+    prepare_safe_dtd_xml, read_bounded_entry, validate_member_path,
 };
 use crate::epub::{EpubResource, sanitize_markup};
 use crate::library::{BookFormat, EpubNavigationItem};
@@ -376,8 +376,8 @@ fn render_html_document(raw_bytes: &[u8]) -> RenderedDocument {
 }
 
 fn render_fb2_document(raw: &str) -> Result<RenderedDocument, CoreError> {
-    let prepared = prepare_safe_xml(raw)?;
-    let doc = roxmltree::Document::parse_with_options(&prepared, SAFE_XML_OPTIONS)
+    let prepared = prepare_safe_dtd_xml(raw, "invalid FB2 XML")?;
+    let doc = roxmltree::Document::parse_with_options(&prepared, SAFE_DTD_XML_OPTIONS)
         .map_err(|error| CoreError::Document(format!("invalid FB2 XML: {error}")))?;
     let title_info = doc
         .descendants()
@@ -784,7 +784,7 @@ fn render_rtf_document(raw: &str) -> Result<RenderedDocument, CoreError> {
 }
 
 fn parse_dublin_core_meta(xml: &str) -> DocumentMetadataSummary {
-    parse_xml_with(xml, "invalid metadata XML", |doc| {
+    parse_xml_strict(xml, "invalid metadata XML", |doc| {
         let find_tag = |name: &str| {
             doc.descendants()
                 .find(|n| n.is_element() && n.tag_name().name() == name)
@@ -811,8 +811,7 @@ fn render_docx_document(path: &Path) -> Result<RenderedDocument, CoreError> {
 
     let doc_bytes = read_bounded_entry(&mut archive, "word/document.xml", MAX_DOCUMENT_BYTES)?;
     let doc_xml = String::from_utf8_lossy(&doc_bytes);
-    let prepared = prepare_safe_xml(&doc_xml)?;
-    let doc = roxmltree::Document::parse_with_options(&prepared, SAFE_XML_OPTIONS)
+    let doc = roxmltree::Document::parse_with_options(&doc_xml, STRICT_XML_OPTIONS)
         .map_err(|error| CoreError::Document(format!("invalid DOCX document.xml: {error}")))?;
 
     let meta = read_bounded_entry(&mut archive, "docProps/core.xml", 2 * 1024 * 1024)
@@ -924,8 +923,7 @@ fn render_odt_document(path: &Path) -> Result<RenderedDocument, CoreError> {
 
     let content_bytes = read_bounded_entry(&mut archive, "content.xml", MAX_DOCUMENT_BYTES)?;
     let content_xml = String::from_utf8_lossy(&content_bytes);
-    let prepared = prepare_safe_xml(&content_xml)?;
-    let doc = roxmltree::Document::parse_with_options(&prepared, SAFE_XML_OPTIONS)
+    let doc = roxmltree::Document::parse_with_options(&content_xml, STRICT_XML_OPTIONS)
         .map_err(|error| CoreError::Document(format!("invalid ODT content.xml: {error}")))?;
 
     let meta = read_bounded_entry(&mut archive, "meta.xml", 2 * 1024 * 1024)

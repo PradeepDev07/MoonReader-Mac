@@ -20,7 +20,8 @@ fn allowed_media_type(path: &str) -> Result<&'static str, CoreError> {
         .unwrap_or_default()
         .to_ascii_lowercase();
     match extension.as_str() {
-        "xhtml" | "html" | "htm" => Ok("application/xhtml+xml"),
+        "xhtml" => Ok("application/xhtml+xml"),
+        "html" | "htm" => Ok("text/html"),
         "css" => Ok("text/css"),
         "png" => Ok("image/png"),
         "jpg" | "jpeg" => Ok("image/jpeg"),
@@ -396,7 +397,7 @@ pub fn read_epub_resource(
 
     let raw_bytes = read_bounded_entry(&mut archive, &member_path, MAX_RESOURCE_BYTES)?;
     let bytes = match media_type {
-        "application/xhtml+xml" | "image/svg+xml" => sanitize_markup(&raw_bytes),
+        "application/xhtml+xml" | "text/html" | "image/svg+xml" => sanitize_markup(&raw_bytes),
         "text/css" => sanitize_css(&raw_bytes),
         _ => raw_bytes,
     };

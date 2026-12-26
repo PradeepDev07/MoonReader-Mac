@@ -1,7 +1,7 @@
 //! Duplicate detection/merging, bulk metadata editing, smart collections,
 //! and OPDS / Calibre content-server feed parsers.
 use crate::CoreError;
-use crate::archive::{SAFE_XML_OPTIONS, prepare_safe_xml};
+use crate::archive::STRICT_XML_OPTIONS;
 use crate::library::{
     BOOK_COLUMNS, BookFormat, BookRecord, open_default_database, record_from_row, unix_timestamp,
 };
@@ -606,8 +606,7 @@ pub fn parse_opds_feed(xml: String, base_url: String) -> Result<OpdsFeed, CoreEr
             "OPDS feed exceeds 16 MiB limit".to_owned(),
         ));
     }
-    let prepared = prepare_safe_xml(&xml)?;
-    let doc = roxmltree::Document::parse_with_options(&prepared, SAFE_XML_OPTIONS)
+    let doc = roxmltree::Document::parse_with_options(&xml, STRICT_XML_OPTIONS)
         .map_err(|error| CoreError::Document(format!("invalid OPDS Atom XML: {error}")))?;
     let root = doc.root_element();
 

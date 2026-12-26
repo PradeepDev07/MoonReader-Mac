@@ -183,69 +183,423 @@ pub fn read_bounded_entry<R: Read + Seek>(
     Ok(bytes)
 }
 
-/// Parsing options allowing standard document DOCTYPE declarations while bounding XML node count.
-pub(crate) const SAFE_XML_OPTIONS: roxmltree::ParsingOptions = roxmltree::ParsingOptions {
-    allow_dtd: true,
-    nodes_limit: 500_000,
+/// Maximum bounds enforced for safe XML internal entity subsets.
+const MAX_INTERNAL_ENTITIES: usize = 64;
+const MAX_INTERNAL_ENTITY_BYTES: usize = 1024;
+const MAX_TOTAL_ENTITY_BYTES: usize = 16 * 1024;
+const XML_NODES_LIMIT: u32 = 500_000;
+
+/// Strict XML parsing options rejecting all DTD declarations.
+pub(crate) const STRICT_XML_OPTIONS: roxmltree::ParsingOptions = roxmltree::ParsingOptions {
+    allow_dtd: false,
+    nodes_limit: XML_NODES_LIMIT,
 };
 
-/// Reject custom `<!ENTITY` declarations and replace common XHTML named entities with numeric forms.
-pub(crate) fn prepare_safe_xml(raw: &str) -> Result<std::borrow::Cow<'_, str>, CoreError> {
-    if raw
-        .as_bytes()
-        .windows(8)
-        .any(|window| window.eq_ignore_ascii_case(b"<!entity"))
-    {
-        return Err(CoreError::Document(
-            "unsafe XML entity declaration detected".to_owned(),
-        ));
-    }
+/// Bounded DTD-aware XML parsing options for EPUB/FB2 documents.
+pub(crate) const SAFE_DTD_XML_OPTIONS: roxmltree::ParsingOptions = roxmltree::ParsingOptions {
+    allow_dtd: true,
+    nodes_limit: XML_NODES_LIMIT,
+};
 
-    const HTML_ENTITIES: [(&str, &str); 21] = [
-        ("&nbsp;", "&#160;"),
-        ("&mdash;", "&#8212;"),
-        ("&ndash;", "&#8211;"),
-        ("&hellip;", "&#8230;"),
-        ("&lsquo;", "&#8216;"),
-        ("&rsquo;", "&#8217;"),
-        ("&ldquo;", "&#8220;"),
-        ("&rdquo;", "&#8221;"),
-        ("&laquo;", "&#171;"),
-        ("&raquo;", "&#187;"),
-        ("&copy;", "&#169;"),
-        ("&reg;", "&#174;"),
-        ("&trade;", "&#8482;"),
-        ("&bull;", "&#8226;"),
-        ("&middot;", "&#183;"),
-        ("&sect;", "&#167;"),
-        ("&para;", "&#182;"),
-        ("&deg;", "&#176;"),
-        ("&times;", "&#215;"),
-        ("&divide;", "&#247;"),
-        ("&shy;", "&#173;"),
-    ];
-
-    if !raw.contains('&') || !HTML_ENTITIES.iter().any(|(name, _)| raw.contains(name)) {
-        return Ok(std::borrow::Cow::Borrowed(raw));
-    }
-
-    let mut normalized = raw.to_owned();
-    for (name, numeric) in HTML_ENTITIES {
-        if normalized.contains(name) {
-            normalized = normalized.replace(name, numeric);
-        }
-    }
-    Ok(std::borrow::Cow::Owned(normalized))
-}
-
-/// Safely parse untrusted XML with DTD header support while blocking entity expansion declarations.
-pub(crate) fn parse_xml_with<T>(
+/// Parse XML strictly without allowing DTD or entity declarations.
+pub(crate) fn parse_xml_strict<T>(
     raw: &str,
     context: &str,
     handler: impl FnOnce(roxmltree::Document<'_>) -> Result<T, CoreError>,
 ) -> Result<T, CoreError> {
-    let prepared = prepare_safe_xml(raw)?;
-    let doc = roxmltree::Document::parse_with_options(&prepared, SAFE_XML_OPTIONS)
+    let doc = roxmltree::Document::parse_with_options(raw, STRICT_XML_OPTIONS)
+        .map_err(|error| CoreError::Document(format!("{context}: {error}")))?;
+    handler(doc)
+}
+
+/// Skip a quoted string (`"..."` or `'...'`) starting at `idx`, returning the inner slice and next index.
+fn scan_xml_quoted(bytes: &[u8], idx: usize) -> Option<(&[u8], usize)> {
+    let quote = *bytes.get(idx)?;
+    if quote != b'"' && quote != b'\'' {
+        return None;
+    }
+    let mut pos = idx + 1;
+    while pos < bytes.len() {
+        if bytes[pos] == quote {
+            return Some((&bytes[idx + 1..pos], pos + 1));
+        }
+        pos += 1;
+    }
+    None
+}
+
+fn skip_ws(bytes: &[u8], mut idx: usize) -> usize {
+    while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+        idx += 1;
+    }
+    idx
+}
+
+fn scan_xml_name(bytes: &[u8], start: usize) -> Option<(&str, usize)> {
+    let mut pos = start;
+    while pos < bytes.len() {
+        let b = bytes[pos];
+        if b.is_ascii_whitespace() || matches!(b, b'>' | b'[' | b']' | b'<' | b'"' | b'\'' | b'%') {
+            break;
+        }
+        pos += 1;
+    }
+    if pos == start {
+        return None;
+    }
+    std::str::from_utf8(&bytes[start..pos])
+        .ok()
+        .map(|name| (name, pos))
+}
+
+fn validate_internal_entity_literal(literal: &[u8], context: &str) -> Result<(), CoreError> {
+    if literal.len() > MAX_INTERNAL_ENTITY_BYTES {
+        return Err(CoreError::Document(format!(
+            "{context}: unsafe internal entity exceeds {MAX_INTERNAL_ENTITY_BYTES} byte limit"
+        )));
+    }
+    if literal.contains(&b'%') {
+        return Err(CoreError::Document(format!(
+            "{context}: unsafe parameter entity reference inside entity literal"
+        )));
+    }
+    let mut pos = 0;
+    while pos < literal.len() {
+        if literal[pos] == b'&' {
+            let Some(semi_rel) = literal[pos + 1..].iter().position(|&b| b == b';') else {
+                return Err(CoreError::Document(format!(
+                    "{context}: malformed entity reference inside entity declaration"
+                )));
+            };
+            let ref_name = &literal[pos + 1..pos + 1 + semi_rel];
+            let is_safe_ref = ref_name.starts_with(b"#")
+                || matches!(ref_name, b"amp" | b"lt" | b"gt" | b"quot" | b"apos");
+            if !is_safe_ref {
+                return Err(CoreError::Document(format!(
+                    "{context}: unsafe recursive or chained entity declaration detected"
+                )));
+            }
+            pos += semi_rel + 2;
+        } else {
+            pos += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Structurally validate any DOCTYPE prolog and internal subset before passing XML to `roxmltree`.
+/// Returns `(body_start_offset, declared_entity_names)`.
+fn validate_doctype_prolog(raw: &str, context: &str) -> Result<(usize, Vec<String>), CoreError> {
+    let trimmed_raw = raw.strip_prefix('\u{FEFF}').unwrap_or(raw);
+    let bom_offset = raw.len() - trimmed_raw.len();
+    let bytes = trimmed_raw.as_bytes();
+    let mut idx = 0;
+    let mut declared_entities = Vec::new();
+    let mut total_entity_bytes = 0usize;
+    let mut saw_doctype = false;
+
+    loop {
+        idx = skip_ws(bytes, idx);
+        if idx >= bytes.len() {
+            return Ok((bom_offset + idx, declared_entities));
+        }
+
+        if bytes[idx..].starts_with(b"<?") {
+            let Some(rel_end) = bytes[idx + 2..].windows(2).position(|w| w == b"?>") else {
+                return Err(CoreError::Document(format!(
+                    "{context}: malformed XML processing instruction"
+                )));
+            };
+            idx = idx + 2 + rel_end + 2;
+            continue;
+        }
+
+        if bytes[idx..].starts_with(b"<!--") {
+            let Some(rel_end) = bytes[idx + 4..].windows(3).position(|w| w == b"-->") else {
+                return Err(CoreError::Document(format!(
+                    "{context}: malformed XML comment"
+                )));
+            };
+            idx = idx + 4 + rel_end + 3;
+            continue;
+        }
+
+        if bytes[idx..].starts_with(b"<!DOCTYPE") {
+            if saw_doctype {
+                return Err(CoreError::Document(format!(
+                    "{context}: duplicate DOCTYPE declaration"
+                )));
+            }
+            saw_doctype = true;
+            idx += b"<!DOCTYPE".len();
+            let ws_start = idx;
+            idx = skip_ws(bytes, idx);
+            if idx == ws_start {
+                return Err(CoreError::Document(format!(
+                    "{context}: malformed DOCTYPE declaration"
+                )));
+            }
+            let Some((_root_name, next_idx)) = scan_xml_name(bytes, idx) else {
+                return Err(CoreError::Document(format!(
+                    "{context}: malformed DOCTYPE root name"
+                )));
+            };
+            idx = skip_ws(bytes, next_idx);
+
+            // Optional ExternalID (`PUBLIC "..." "..."` or `SYSTEM "..."`) is validated lexically
+            // and never fetched over network or filesystem.
+            if bytes[idx..].starts_with(b"PUBLIC") {
+                idx += b"PUBLIC".len();
+                let before = idx;
+                idx = skip_ws(bytes, idx);
+                if idx == before {
+                    return Err(CoreError::Document(format!(
+                        "{context}: malformed DOCTYPE PUBLIC identifier"
+                    )));
+                }
+                let Some((_, after_pub)) = scan_xml_quoted(bytes, idx) else {
+                    return Err(CoreError::Document(format!(
+                        "{context}: malformed DOCTYPE PUBLIC literal"
+                    )));
+                };
+                let before_sys = after_pub;
+                idx = skip_ws(bytes, after_pub);
+                if idx == before_sys {
+                    return Err(CoreError::Document(format!(
+                        "{context}: malformed DOCTYPE SYSTEM identifier"
+                    )));
+                }
+                let Some((_, after_sys)) = scan_xml_quoted(bytes, idx) else {
+                    return Err(CoreError::Document(format!(
+                        "{context}: malformed DOCTYPE SYSTEM literal"
+                    )));
+                };
+                idx = skip_ws(bytes, after_sys);
+            } else if bytes[idx..].starts_with(b"SYSTEM") {
+                idx += b"SYSTEM".len();
+                let before = idx;
+                idx = skip_ws(bytes, idx);
+                if idx == before {
+                    return Err(CoreError::Document(format!(
+                        "{context}: malformed DOCTYPE SYSTEM identifier"
+                    )));
+                }
+                let Some((_, after_sys)) = scan_xml_quoted(bytes, idx) else {
+                    return Err(CoreError::Document(format!(
+                        "{context}: malformed DOCTYPE SYSTEM literal"
+                    )));
+                };
+                idx = skip_ws(bytes, after_sys);
+            }
+
+            if bytes.get(idx) == Some(&b'[') {
+                idx += 1;
+                let mut closed_subset = false;
+                while idx < bytes.len() {
+                    idx = skip_ws(bytes, idx);
+                    if idx >= bytes.len() {
+                        break;
+                    }
+                    if bytes[idx] == b']' {
+                        idx += 1;
+                        closed_subset = true;
+                        break;
+                    }
+                    if bytes[idx..].starts_with(b"<!--") {
+                        let Some(rel_end) = bytes[idx + 4..].windows(3).position(|w| w == b"-->")
+                        else {
+                            return Err(CoreError::Document(format!(
+                                "{context}: malformed comment inside DOCTYPE"
+                            )));
+                        };
+                        idx = idx + 4 + rel_end + 3;
+                        continue;
+                    }
+                    if bytes[idx..].starts_with(b"<?") {
+                        let Some(rel_end) = bytes[idx + 2..].windows(2).position(|w| w == b"?>")
+                        else {
+                            return Err(CoreError::Document(format!(
+                                "{context}: malformed PI inside DOCTYPE"
+                            )));
+                        };
+                        idx = idx + 2 + rel_end + 2;
+                        continue;
+                    }
+                    if bytes[idx..].starts_with(b"<!ENTITY") {
+                        idx += b"<!ENTITY".len();
+                        let ws_before = idx;
+                        idx = skip_ws(bytes, idx);
+                        if idx == ws_before {
+                            return Err(CoreError::Document(format!(
+                                "{context}: malformed ENTITY declaration"
+                            )));
+                        }
+                        if bytes.get(idx) == Some(&b'%') {
+                            return Err(CoreError::Document(format!(
+                                "{context}: unsafe parameter entity declaration detected"
+                            )));
+                        }
+                        let Some((entity_name, after_name)) = scan_xml_name(bytes, idx) else {
+                            return Err(CoreError::Document(format!(
+                                "{context}: malformed ENTITY name"
+                            )));
+                        };
+                        let ws_after = after_name;
+                        idx = skip_ws(bytes, after_name);
+                        if idx == ws_after {
+                            return Err(CoreError::Document(format!(
+                                "{context}: malformed ENTITY declaration"
+                            )));
+                        }
+                        if bytes[idx..].starts_with(b"SYSTEM")
+                            || bytes[idx..].starts_with(b"PUBLIC")
+                        {
+                            return Err(CoreError::Document(format!(
+                                "{context}: unsafe external entity declaration detected"
+                            )));
+                        }
+                        let Some((literal, after_lit)) = scan_xml_quoted(bytes, idx) else {
+                            return Err(CoreError::Document(format!(
+                                "{context}: malformed ENTITY literal"
+                            )));
+                        };
+                        validate_internal_entity_literal(literal, context)?;
+                        if declared_entities.len() >= MAX_INTERNAL_ENTITIES {
+                            return Err(CoreError::Document(format!(
+                                "{context}: unsafe internal entity count exceeds limit"
+                            )));
+                        }
+                        total_entity_bytes = total_entity_bytes.saturating_add(literal.len());
+                        if total_entity_bytes > MAX_TOTAL_ENTITY_BYTES {
+                            return Err(CoreError::Document(format!(
+                                "{context}: unsafe internal entity total size exceeds limit"
+                            )));
+                        }
+                        declared_entities.push(entity_name.to_owned());
+                        idx = skip_ws(bytes, after_lit);
+                        if bytes.get(idx) != Some(&b'>') {
+                            return Err(CoreError::Document(format!(
+                                "{context}: malformed ENTITY closing bracket"
+                            )));
+                        }
+                        idx += 1;
+                        continue;
+                    }
+                    if bytes[idx..].starts_with(b"<!ELEMENT")
+                        || bytes[idx..].starts_with(b"<!ATTLIST")
+                        || bytes[idx..].starts_with(b"<!NOTATION")
+                    {
+                        idx += 2;
+                        let mut closed_decl = false;
+                        while idx < bytes.len() {
+                            if bytes[idx] == b'"' || bytes[idx] == b'\'' {
+                                let Some((_, after_q)) = scan_xml_quoted(bytes, idx) else {
+                                    return Err(CoreError::Document(format!(
+                                        "{context}: malformed quoted literal in DOCTYPE"
+                                    )));
+                                };
+                                idx = after_q;
+                            } else if bytes[idx] == b'>' {
+                                idx += 1;
+                                closed_decl = true;
+                                break;
+                            } else {
+                                idx += 1;
+                            }
+                        }
+                        if !closed_decl {
+                            return Err(CoreError::Document(format!(
+                                "{context}: malformed declaration inside DOCTYPE"
+                            )));
+                        }
+                        continue;
+                    }
+                    return Err(CoreError::Document(format!(
+                        "{context}: malformed DOCTYPE internal subset"
+                    )));
+                }
+                if !closed_subset {
+                    return Err(CoreError::Document(format!(
+                        "{context}: unclosed DOCTYPE internal subset"
+                    )));
+                }
+                idx = skip_ws(bytes, idx);
+            }
+
+            if bytes.get(idx) != Some(&b'>') {
+                return Err(CoreError::Document(format!(
+                    "{context}: malformed DOCTYPE declaration"
+                )));
+            }
+            idx += 1;
+            continue;
+        }
+
+        return Ok((bom_offset + idx, declared_entities));
+    }
+}
+
+/// Normalize standard XHTML named entities in the document body without rewriting declared entities
+/// or DOCTYPE headers, after validating DOCTYPE security bounds.
+pub(crate) fn prepare_safe_dtd_xml<'a>(
+    raw: &'a str,
+    context: &str,
+) -> Result<std::borrow::Cow<'a, str>, CoreError> {
+    let (body_start, declared_entities) = validate_doctype_prolog(raw, context)?;
+
+    const HTML_ENTITIES: [(&str, &str, &str); 21] = [
+        ("nbsp", "&nbsp;", "&#160;"),
+        ("mdash", "&mdash;", "&#8212;"),
+        ("ndash", "&ndash;", "&#8211;"),
+        ("hellip", "&hellip;", "&#8230;"),
+        ("lsquo", "&lsquo;", "&#8216;"),
+        ("rsquo", "&rsquo;", "&#8217;"),
+        ("ldquo", "&ldquo;", "&#8220;"),
+        ("rdquo", "&rdquo;", "&#8221;"),
+        ("laquo", "&laquo;", "&#171;"),
+        ("raquo", "&raquo;", "&#187;"),
+        ("copy", "&copy;", "&#169;"),
+        ("reg", "&reg;", "&#174;"),
+        ("trade", "&trade;", "&#8482;"),
+        ("bull", "&bull;", "&#8226;"),
+        ("middot", "&middot;", "&#183;"),
+        ("sect", "&sect;", "&#167;"),
+        ("para", "&para;", "&#182;"),
+        ("deg", "&deg;", "&#176;"),
+        ("times", "&times;", "&#215;"),
+        ("divide", "&divide;", "&#247;"),
+        ("shy", "&shy;", "&#173;"),
+    ];
+
+    let body = &raw[body_start..];
+    let needs_normalization = body.contains('&')
+        && HTML_ENTITIES.iter().any(|(key, token, _)| {
+            !declared_entities.iter().any(|d| d == key) && body.contains(token)
+        });
+    if !needs_normalization {
+        return Ok(std::borrow::Cow::Borrowed(raw));
+    }
+
+    let mut normalized_body = body.to_owned();
+    for (key, token, numeric) in HTML_ENTITIES {
+        if !declared_entities.iter().any(|d| d == key) && normalized_body.contains(token) {
+            normalized_body = normalized_body.replace(token, numeric);
+        }
+    }
+    let mut combined = String::with_capacity(body_start + normalized_body.len());
+    combined.push_str(&raw[..body_start]);
+    combined.push_str(&normalized_body);
+    Ok(std::borrow::Cow::Owned(combined))
+}
+
+/// Safely parse EPUB/FB2 XML with bounded DOCTYPE and internal-entity support.
+pub(crate) fn parse_xml_with_safe_dtd<T>(
+    raw: &str,
+    context: &str,
+    handler: impl FnOnce(roxmltree::Document<'_>) -> Result<T, CoreError>,
+) -> Result<T, CoreError> {
+    let prepared = prepare_safe_dtd_xml(raw, context)?;
+    let doc = roxmltree::Document::parse_with_options(&prepared, SAFE_DTD_XML_OPTIONS)
         .map_err(|error| CoreError::Document(format!("{context}: {error}")))?;
     handler(doc)
 }

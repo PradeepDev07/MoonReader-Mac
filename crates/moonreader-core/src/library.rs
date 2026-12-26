@@ -1,5 +1,7 @@
 //! Local library catalog and safe file identification.
-use crate::archive::{ArchiveLimits, inspect_zip_file, parse_xml_with, read_bounded_entry};
+use crate::archive::{
+    ArchiveLimits, inspect_zip_file, parse_xml_strict, parse_xml_with_safe_dtd, read_bounded_entry,
+};
 use crate::error::CoreError;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::fs::File;
@@ -510,17 +512,18 @@ fn extract_epub_metadata(path: &Path) -> Result<ExtractedMetadata, CoreError> {
     }
 
     let container = read_epub_xml(&mut archive, "META-INF/container.xml")?;
-    let package_path = parse_xml_with(&container, "invalid EPUB container.xml", |container_doc| {
-        container_doc
-            .descendants()
-            .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
-            .and_then(|node| node.attribute("full-path"))
-            .map(str::to_owned)
-            .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))
-    })?;
+    let package_path =
+        parse_xml_strict(&container, "invalid EPUB container.xml", |container_doc| {
+            container_doc
+                .descendants()
+                .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
+                .and_then(|node| node.attribute("full-path"))
+                .map(str::to_owned)
+                .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))
+        })?;
 
     let package = read_epub_xml(&mut archive, &package_path)?;
-    parse_xml_with(&package, "invalid EPUB package metadata", |package_doc| {
+    parse_xml_with_safe_dtd(&package, "invalid EPUB package metadata", |package_doc| {
         let metadata_node = package_doc
             .descendants()
             .find(|node| node.is_element() && node.tag_name().name() == "metadata")
@@ -577,14 +580,15 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         .map_err(|error| CoreError::Document(format!("invalid EPUB archive: {error}")))?;
 
     let container = read_epub_xml(&mut archive, "META-INF/container.xml")?;
-    let package_path = parse_xml_with(&container, "invalid EPUB container.xml", |container_doc| {
-        container_doc
-            .descendants()
-            .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
-            .and_then(|node| node.attribute("full-path"))
-            .map(str::to_owned)
-            .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))
-    })?;
+    let package_path =
+        parse_xml_strict(&container, "invalid EPUB container.xml", |container_doc| {
+            container_doc
+                .descendants()
+                .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
+                .and_then(|node| node.attribute("full-path"))
+                .map(str::to_owned)
+                .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))
+        })?;
     if package_path.is_empty()
         || package_path.starts_with('/')
         || package_path.contains('\\')
@@ -599,7 +603,7 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
 
     let package = read_epub_xml(&mut archive, &package_path)?;
     let (title, manifest_items, spine_refs) =
-        parse_xml_with(&package, "invalid EPUB package", |package_doc| {
+        parse_xml_with_safe_dtd(&package, "invalid EPUB package", |package_doc| {
             let title = package_doc
                 .descendants()
                 .find(|node| node.is_element() && node.tag_name().name() == "title")
@@ -691,10 +695,9 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         .map(|(_, href, _, _)| href.clone());
 
     let mut navigation = Vec::new();
-    let mut parsed_nav = false;
     if let Some(nav_path) = nav_path {
         let nav_xml = read_epub_xml(&mut archive, &nav_path)?;
-        match parse_xml_with(&nav_xml, "invalid EPUB navigation", |nav_doc| {
+        navigation = parse_xml_with_safe_dtd(&nav_xml, "invalid EPUB navigation", |nav_doc| {
             let mut items = Vec::new();
             for anchor in nav_doc
                 .descendants()
@@ -721,19 +724,10 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
                 }
             }
             Ok(items)
-        }) {
-            Ok(items) => {
-                navigation = items;
-                parsed_nav = true;
-            }
-            Err(error) if error.to_string().contains("unsafe XML entity") => return Err(error),
-            Err(_) if ncx_path.is_some() => {}
-            Err(error) => return Err(error),
-        }
-    }
-    if !parsed_nav && let Some(ncx_path) = ncx_path {
+        })?;
+    } else if let Some(ncx_path) = ncx_path {
         let ncx_xml = read_epub_xml(&mut archive, &ncx_path)?;
-        navigation = parse_xml_with(&ncx_xml, "invalid EPUB NCX", |ncx_doc| {
+        navigation = parse_xml_with_safe_dtd(&ncx_xml, "invalid EPUB NCX", |ncx_doc| {
             let mut items = Vec::new();
             for point in ncx_doc
                 .descendants()
@@ -838,50 +832,52 @@ fn extract_epub_cover(path: &Path) -> Result<Option<(Vec<u8>, &'static str)>, Co
     }
 
     let container = read_epub_xml(&mut archive, "META-INF/container.xml")?;
-    let package_path = parse_xml_with(&container, "invalid EPUB container.xml", |container_doc| {
-        container_doc
-            .descendants()
-            .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
-            .and_then(|node| node.attribute("full-path"))
-            .map(str::to_owned)
-            .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))
-    })?;
+    let package_path =
+        parse_xml_strict(&container, "invalid EPUB container.xml", |container_doc| {
+            container_doc
+                .descendants()
+                .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
+                .and_then(|node| node.attribute("full-path"))
+                .map(str::to_owned)
+                .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))
+        })?;
     let package = read_epub_xml(&mut archive, &package_path)?;
-    let cover_href = parse_xml_with(&package, "invalid EPUB package metadata", |package_doc| {
-        let manifest = match package_doc
-            .descendants()
-            .find(|node| node.is_element() && node.tag_name().name() == "manifest")
-        {
-            Some(node) => node,
-            None => return Ok(None),
-        };
-        let epub3_cover = manifest.descendants().find(|node| {
-            node.is_element()
-                && node.tag_name().name() == "item"
-                && node
-                    .attribute("properties")
-                    .is_some_and(|value| value.split_whitespace().any(|part| part == "cover-image"))
-        });
-        let epub2_cover_id = package_doc
-            .descendants()
-            .find(|node| {
-                node.is_element()
-                    && node.tag_name().name() == "meta"
-                    && node.attribute("name") == Some("cover")
-            })
-            .and_then(|node| node.attribute("content"));
-        let cover_item = epub3_cover.or_else(|| {
-            let id = epub2_cover_id?;
-            manifest.descendants().find(|node| {
+    let cover_href =
+        parse_xml_with_safe_dtd(&package, "invalid EPUB package metadata", |package_doc| {
+            let manifest = match package_doc
+                .descendants()
+                .find(|node| node.is_element() && node.tag_name().name() == "manifest")
+            {
+                Some(node) => node,
+                None => return Ok(None),
+            };
+            let epub3_cover = manifest.descendants().find(|node| {
                 node.is_element()
                     && node.tag_name().name() == "item"
-                    && node.attribute("id") == Some(id)
-            })
-        });
-        Ok(cover_item
-            .and_then(|node| node.attribute("href"))
-            .map(str::to_owned))
-    })?;
+                    && node.attribute("properties").is_some_and(|value| {
+                        value.split_whitespace().any(|part| part == "cover-image")
+                    })
+            });
+            let epub2_cover_id = package_doc
+                .descendants()
+                .find(|node| {
+                    node.is_element()
+                        && node.tag_name().name() == "meta"
+                        && node.attribute("name") == Some("cover")
+                })
+                .and_then(|node| node.attribute("content"));
+            let cover_item = epub3_cover.or_else(|| {
+                let id = epub2_cover_id?;
+                manifest.descendants().find(|node| {
+                    node.is_element()
+                        && node.tag_name().name() == "item"
+                        && node.attribute("id") == Some(id)
+                })
+            });
+            Ok(cover_item
+                .and_then(|node| node.attribute("href"))
+                .map(str::to_owned))
+        })?;
     let Some(href) = cover_href else {
         return Ok(None);
     };
@@ -1546,73 +1542,172 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-    #[test]
-    fn inspects_epub_navigation_with_doctype_html_entities_and_nested_spans() {
+    fn build_epub_nav_fixture(
+        container_xml: &[u8],
+        nav_manifest_item: &str,
+        nav_path: &str,
+        nav_xml: &[u8],
+    ) -> std::path::PathBuf {
         use std::io::Write;
-        let path =
-            std::env::temp_dir().join(format!("moonreader-dtd-{}.epub", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!(
+            "moonreader-nav-fixture-{}.epub",
+            uuid::Uuid::new_v4()
+        ));
         let file = std::fs::File::create(&path).expect("fixture should be created");
         let mut archive = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default();
         archive
             .start_file("META-INF/container.xml", options)
             .unwrap();
-        archive
-            .write_all(br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#)
-            .unwrap();
+        archive.write_all(container_xml).unwrap();
         archive.start_file("OEBPS/content.opf", options).unwrap();
-        archive
-            .write_all(br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Apocalypse Blacksmith</dc:title></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#)
-            .unwrap();
-        archive.start_file("OEBPS/nav.xhtml", options).unwrap();
-        archive
-            .write_all(br#"<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body><nav><ol><li><a href="ch1.xhtml"><span>Chapter&nbsp;1 &mdash; Forge</span></a></li></ol></nav></body></html>"#)
-            .unwrap();
+        let opf = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Fixture Book</dc:title></metadata><manifest>{nav_manifest_item}<item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#
+        );
+        archive.write_all(opf.as_bytes()).unwrap();
+        archive.start_file(nav_path, options).unwrap();
+        archive.write_all(nav_xml).unwrap();
         archive.start_file("OEBPS/ch1.xhtml", options).unwrap();
         archive
             .write_all(br#"<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Ready</p></body></html>"#)
             .unwrap();
         archive.finish().unwrap();
+        path
+    }
+
+    const STANDARD_CONTAINER: &[u8] = br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#;
+
+    #[test]
+    fn inspects_epub3_navigation_with_public_doctype_named_entities_and_nested_spans() {
+        let path = build_epub_nav_fixture(
+            STANDARD_CONTAINER,
+            r#"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#,
+            "OEBPS/nav.xhtml",
+            br#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body>
+    <nav><ol><li><a href="ch1.xhtml"><span>Chapter&nbsp;1 &mdash; Forge&#39;s &ldquo;Dawn&rdquo;&hellip;</span></a></li></ol></nav>
+  </body>
+</html>"#,
+        );
 
         let contents = super::inspect_epub(path.to_string_lossy().into_owned())
-            .expect("EPUB with DOCTYPE and named entities should open cleanly");
-        assert_eq!(contents.title.as_deref(), Some("Apocalypse Blacksmith"));
+            .expect("EPUB3 with PUBLIC DOCTYPE and XHTML named entities should open cleanly");
         assert_eq!(contents.navigation.len(), 1);
         assert!(contents.navigation[0].title.contains("Chapter"));
-        assert!(contents.navigation[0].title.contains("Forge"));
+        assert!(contents.navigation[0].title.contains("\u{2014}"));
+        assert!(contents.navigation[0].title.contains("Forge's"));
         assert_eq!(contents.navigation[0].href, "OEBPS/ch1.xhtml");
         let _ = std::fs::remove_file(path);
     }
 
     #[test]
-    fn rejects_xml_entity_expansion_declarations_in_epub_navigation() {
-        use std::io::Write;
-        let path =
-            std::env::temp_dir().join(format!("moonreader-xxe-{}.epub", uuid::Uuid::new_v4()));
-        let file = std::fs::File::create(&path).expect("fixture should be created");
-        let mut archive = zip::ZipWriter::new(file);
-        let options = zip::write::SimpleFileOptions::default();
-        archive
-            .start_file("META-INF/container.xml", options)
-            .unwrap();
-        archive
-            .write_all(br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#)
-            .unwrap();
-        archive.start_file("OEBPS/content.opf", options).unwrap();
-        archive
-            .write_all(br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>XXE</dc:title></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#)
-            .unwrap();
-        archive.start_file("OEBPS/nav.xhtml", options).unwrap();
-        archive
-            .write_all(br#"<!DOCTYPE html [<!ENTITY lol "lol">]><html xmlns="http://www.w3.org/1999/xhtml"><body><a href="ch1.xhtml">&lol;</a></body></html>"#)
-            .unwrap();
-        archive.start_file("OEBPS/ch1.xhtml", options).unwrap();
-        archive.write_all(b"<html><body></body></html>").unwrap();
-        archive.finish().unwrap();
+    fn inspects_epub2_ncx_with_doctype_and_safe_internal_subset() {
+        let ncx_path = build_epub_nav_fixture(
+            STANDARD_CONTAINER,
+            r#"<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>"#,
+            "OEBPS/toc.ncx",
+            br#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd">
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <navMap>
+    <navPoint id="n1" playOrder="1">
+      <navLabel><text>Book&nbsp;One &mdash; Prologue</text></navLabel>
+      <content src="ch1.xhtml#p1"/>
+    </navPoint>
+  </navMap>
+</ncx>"#,
+        );
+        let ncx_contents = super::inspect_epub(ncx_path.to_string_lossy().into_owned())
+            .expect("EPUB2 NCX with DOCTYPE should open cleanly");
+        assert_eq!(ncx_contents.navigation.len(), 1);
+        assert!(ncx_contents.navigation[0].title.contains("Prologue"));
+        assert_eq!(ncx_contents.navigation[0].href, "OEBPS/ch1.xhtml");
+        let _ = std::fs::remove_file(ncx_path);
 
-        let err = super::inspect_epub(path.to_string_lossy().into_owned()).unwrap_err();
-        assert!(err.to_string().contains("unsafe XML entity"));
-        let _ = std::fs::remove_file(path);
+        let subset_path = build_epub_nav_fixture(
+            STANDARD_CONTAINER,
+            r#"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#,
+            "OEBPS/nav.xhtml",
+            br#"<!DOCTYPE html [ <!ENTITY imprint "MoonPress"> ]>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body><nav><ol><li><a href="ch1.xhtml">&imprint; Chapter 1</a></li></ol></nav></body>
+</html>"#,
+        );
+        let subset_contents = super::inspect_epub(subset_path.to_string_lossy().into_owned())
+            .expect("EPUB with bounded safe internal subset should parse cleanly");
+        assert_eq!(subset_contents.navigation[0].title, "MoonPress Chapter 1");
+        let _ = std::fs::remove_file(subset_path);
+    }
+
+    #[test]
+    fn rejects_external_local_recursive_parameter_and_malformed_doctype_attacks() {
+        let external_entity = build_epub_nav_fixture(
+            STANDARD_CONTAINER,
+            r#"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#,
+            "OEBPS/nav.xhtml",
+            br#"<!DOCTYPE html [<!ENTITY ext PUBLIC "-//Evil//ENT" "https://evil.example/a.dtd">]><html xmlns="http://www.w3.org/1999/xhtml"><body><a href="ch1.xhtml">Ch1</a></body></html>"#,
+        );
+        let err = super::inspect_epub(external_entity.to_string_lossy().into_owned()).unwrap_err();
+        assert!(err.to_string().contains("unsafe external entity"));
+        let _ = std::fs::remove_file(external_entity);
+
+        let local_file_entity = build_epub_nav_fixture(
+            STANDARD_CONTAINER,
+            r#"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#,
+            "OEBPS/nav.xhtml",
+            br#"<!DOCTYPE html [<!ENTITY secret SYSTEM "file:///etc/passwd">]><html xmlns="http://www.w3.org/1999/xhtml"><body><a href="ch1.xhtml">Ch1</a></body></html>"#,
+        );
+        let err =
+            super::inspect_epub(local_file_entity.to_string_lossy().into_owned()).unwrap_err();
+        assert!(err.to_string().contains("unsafe external entity"));
+        let _ = std::fs::remove_file(local_file_entity);
+
+        let recursive_lol = build_epub_nav_fixture(
+            STANDARD_CONTAINER,
+            r#"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#,
+            "OEBPS/nav.xhtml",
+            br#"<!DOCTYPE html [<!ENTITY lol "lol"><!ENTITY lol1 "&lol;&lol;&lol;">]><html xmlns="http://www.w3.org/1999/xhtml"><body><a href="ch1.xhtml">&lol1;</a></body></html>"#,
+        );
+        let err = super::inspect_epub(recursive_lol.to_string_lossy().into_owned()).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("unsafe recursive or chained entity")
+        );
+        let _ = std::fs::remove_file(recursive_lol);
+
+        let param_entity = build_epub_nav_fixture(
+            STANDARD_CONTAINER,
+            r#"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#,
+            "OEBPS/nav.xhtml",
+            br#"<!DOCTYPE html [<!ENTITY % pe SYSTEM "http://evil.example/pe.dtd">]><html xmlns="http://www.w3.org/1999/xhtml"><body><a href="ch1.xhtml">Ch1</a></body></html>"#,
+        );
+        let err = super::inspect_epub(param_entity.to_string_lossy().into_owned()).unwrap_err();
+        assert!(err.to_string().contains("unsafe parameter entity"));
+        let _ = std::fs::remove_file(param_entity);
+
+        let malformed_doctype = build_epub_nav_fixture(
+            STANDARD_CONTAINER,
+            r#"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#,
+            "OEBPS/nav.xhtml",
+            br#"<!DOCTYPE html [<!ENTITY broken><html xmlns="http://www.w3.org/1999/xhtml"><body><a href="ch1.xhtml">Ch1</a></body></html>"#,
+        );
+        let err =
+            super::inspect_epub(malformed_doctype.to_string_lossy().into_owned()).unwrap_err();
+        assert!(err.to_string().contains("invalid EPUB navigation"));
+        let _ = std::fs::remove_file(malformed_doctype);
+
+        let strict_container_dtd = build_epub_nav_fixture(
+            br#"<!DOCTYPE container><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
+            r#"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#,
+            "OEBPS/nav.xhtml",
+            br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><a href="ch1.xhtml">Ch1</a></body></html>"#,
+        );
+        let err =
+            super::inspect_epub(strict_container_dtd.to_string_lossy().into_owned()).unwrap_err();
+        assert!(err.to_string().contains("invalid EPUB container.xml"));
+        let _ = std::fs::remove_file(strict_container_dtd);
     }
 
     #[test]
