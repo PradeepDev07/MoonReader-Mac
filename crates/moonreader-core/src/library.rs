@@ -88,7 +88,12 @@ fn open_database(path: &Path) -> Result<Connection, CoreError> {
              );
              CREATE INDEX IF NOT EXISTS idx_books_title ON books(title COLLATE NOCASE);
              CREATE INDEX IF NOT EXISTS idx_books_imported_at ON books(imported_at DESC);
-             CREATE INDEX IF NOT EXISTS idx_books_content_hash ON books(content_hash);",
+             CREATE INDEX IF NOT EXISTS idx_books_content_hash ON books(content_hash);
+             CREATE TABLE IF NOT EXISTS book_access (
+                 book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                 bookmark_data TEXT NOT NULL,
+                 updated_at INTEGER NOT NULL
+             );",
         )
         .map_err(|error| CoreError::Storage(error.to_string()))?;
     connection
@@ -252,6 +257,43 @@ pub fn list_books() -> Result<Vec<BookRecord>, CoreError> {
         .query_map([], record_from_row)
         .map_err(|error| CoreError::Storage(error.to_string()))?;
     rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| CoreError::Storage(error.to_string()))
+}
+
+/// Persist an opaque, base64-encoded macOS security-scoped bookmark for a book.
+#[uniffi::export]
+pub fn store_bookmark(book_id: String, bookmark_data: String) -> Result<(), CoreError> {
+    if bookmark_data.trim().is_empty() {
+        return Err(CoreError::InvalidInput("bookmark data cannot be empty".to_owned()));
+    }
+    let connection = open_database(&database_path()?)?;
+    let changed = connection
+        .execute(
+            "INSERT INTO book_access(book_id, bookmark_data, updated_at)
+             SELECT id, ?2, ?3 FROM books WHERE id = ?1
+             ON CONFLICT(book_id) DO UPDATE SET
+                 bookmark_data = excluded.bookmark_data,
+                 updated_at = excluded.updated_at",
+            params![book_id, bookmark_data, unix_timestamp()],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    if changed == 0 {
+        return Err(CoreError::InvalidInput("book was not found".to_owned()));
+    }
+    Ok(())
+}
+
+/// Retrieve the stored security-scoped bookmark for a book, if one exists.
+#[uniffi::export]
+pub fn get_bookmark(book_id: String) -> Result<Option<String>, CoreError> {
+    let connection = open_database(&database_path()?)?;
+    connection
+        .query_row(
+            "SELECT bookmark_data FROM book_access WHERE book_id = ?1",
+            [&book_id],
+            |row| row.get(0),
+        )
+        .optional()
         .map_err(|error| CoreError::Storage(error.to_string()))
 }
 
