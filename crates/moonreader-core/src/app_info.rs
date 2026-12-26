@@ -1,5 +1,5 @@
 /// Static information exposed by the core to the native application.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AppInfo {
     pub name: String,
     pub version: String,
