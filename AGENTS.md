@@ -2,6 +2,7 @@
 
 ## Before changing code
 - Read this file, README.md, docs/ARCHITECTURE.md and docs/ROADMAP.md.
+- Before modifying any macOS SwiftUI or AppKit UI under `apps/macos`, read `skills/moonreader-macos-ui-ux/SKILL.md` and `docs/UI_UX_AUDIT.md`.
 - Inspect the existing implementation and current git diff before editing.
 - Do not overwrite user changes or claim a feature is implemented without working code and tests.
 

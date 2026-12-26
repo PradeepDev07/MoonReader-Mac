@@ -9,86 +9,109 @@ struct ReaderSession: Identifiable {
     let book: BookRecord
 }
 
+private struct TagManagerTarget: Identifiable {
+    let id: String
+    let book: BookRecord
+}
+
 struct RootView: View {
+    @AppStorage("moonreader.appAppearance") private var appAppearanceRaw = AppAppearancePreference.system.rawValue
+    @AppStorage("moonreader.libraryViewMode") private var viewModeRaw = LibraryViewMode.grid.rawValue
+
     @State private var selection: NavigationItem? = .library
     @State private var coreInfo = appInfo()
     @State private var books: [BookRecord] = []
     @State private var collections: [CollectionRecord] = []
     @State private var tags: [TagRecord] = []
     @State private var newTagName = ""
-    @State private var selectedBookForTags: BookRecord?
+    @State private var tagManagerTarget: TagManagerTarget?
     @State private var selectedBookTagIDs: Set<String> = []
-    @State private var isTagSheetPresented = false
     @State private var collectionBooks: [BookRecord] = []
     @State private var selectedCollection: CollectionRecord?
     @State private var newCollectionName = ""
     @State private var scopedURLs: [String: URL] = [:]
     @State private var errorMessage: String?
-    @State private var sortOption = "Recently Added"
+
+    @State private var searchText = ""
+    @State private var sortOption: LibrarySortOption = .recentlyAdded
     @State private var formatFilter = "All Formats"
+    @State private var selectedBookID: String?
+
     @State private var isImporting = false
     @State private var importCompleted = 0
     @State private var importTotal = 0
     @State private var currentImportDetail = ""
     @State private var importCancellation: ImportCancellation?
     @State private var activeReaderSession: ReaderSession?
+
     @State private var readingHistory: [ReadingHistoryEntry] = []
     @State private var readingStats: ReadingStatistics?
     @State private var advancedStats: AdvancedReadingStats?
     @State private var smartCollections: [SmartCollectionRule] = []
     @State private var selectedSmartCollection: SmartCollectionRule?
     @State private var smartCollectionBooks: [BookRecord] = []
+
     @State private var isDuplicateSheetPresented = false
     @State private var isBulkEditPresented = false
     @State private var isSmartCollectionEditorPresented = false
+    @State private var pendingRemovalBook: BookRecord?
+
+    private var preferredAppearance: AppAppearancePreference {
+        AppAppearancePreference(rawValue: appAppearanceRaw) ?? .system
+    }
+
+    private var viewModeBinding: Binding<LibraryViewMode> {
+        Binding(
+            get: { LibraryViewMode(rawValue: viewModeRaw) ?? .grid },
+            set: { viewModeRaw = $0.rawValue }
+        )
+    }
+
+    private var progressByBookID: [String: Double] {
+        var map: [String: Double] = [:]
+        for entry in readingHistory {
+            map[entry.book.id] = entry.progressFraction
+        }
+        return map
+    }
+
+    private var finishedCount: Int {
+        readingHistory.filter { $0.progressFraction >= 0.99 }.count
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(NavigationItem.allCases, id: \.self, selection: $selection) { item in
-                Label(item.title, systemImage: item.symbol)
-                    .tag(item)
-            }
-            .navigationTitle("MoonReader")
+            sidebarList
         } detail: {
-            switch selection ?? .library {
-            case .library:
-                libraryContent
-            case .recent:
-                recentReadingContent
-            case .collections:
-                collectionsContent
-            case .catalogs:
-                CatalogBrowserView(onImported: refreshLibrary)
-            case .settings:
-                CoreInfoView(info: coreInfo, onLibraryMutated: refreshLibrary)
-            }
+            detailContent
         }
+        .searchable(
+            text: $searchText,
+            placement: .toolbar,
+            prompt: "Search books or authors"
+        )
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button(action: importBooks) {
-                    Label("Import Books", systemImage: "plus")
-                }
-                .help("Import EPUB, PDF, TXT, Markdown or HTML files.")
-            }
+            libraryToolbarItems
         }
+        .preferredColorScheme(preferredAppearance.preferredColorScheme)
         .onAppear(perform: refreshLibrary)
-        .alert("Library Error", isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("OK", role: .cancel) { errorMessage = nil }
-        } message: {
-            Text(errorMessage ?? "An unknown error occurred.")
-        }
-        .sheet(isPresented: $isTagSheetPresented) {
-            tagManagementSheet
+        .moonReaderErrorAlert(title: "Library Error", message: $errorMessage)
+        .sheet(item: $tagManagerTarget) { target in
+            TagManagerSheet(
+                book: target.book,
+                tags: $tags,
+                assignedTagIDs: $selectedBookTagIDs,
+                newTagName: $newTagName,
+                onToggleTag: { isOn, tag in updateTagAssignment(isOn, book: target.book, tag: tag) },
+                onCreateTag: createTagFromInput
+            )
         }
         .sheet(isPresented: $isDuplicateSheetPresented) {
             DuplicateManagerSheet(onMerged: refreshLibrary)
         }
         .sheet(isPresented: $isBulkEditPresented) {
             BulkEditMetadataSheet(
-                books: displayedBooks,
+                books: books,
                 tags: tags,
                 collections: collections,
                 onSaved: refreshLibrary
@@ -111,7 +134,33 @@ struct RootView: View {
                     DocumentReaderScreen(book: book)
                 }
             }
-            .frame(minWidth: 920, idealWidth: 1120, minHeight: 620, idealHeight: 760)
+            .frame(
+                minWidth: MoonReaderMetrics.readerSheetMinWidth,
+                idealWidth: MoonReaderMetrics.readerSheetIdealWidth,
+                minHeight: MoonReaderMetrics.readerSheetMinHeight,
+                idealHeight: MoonReaderMetrics.readerSheetIdealHeight
+            )
+            .preferredColorScheme(preferredAppearance.preferredColorScheme)
+        }
+        .confirmationDialog(
+            "Remove Book from Library?",
+            isPresented: Binding(
+                get: { pendingRemovalBook != nil },
+                set: { if !$0 { pendingRemovalBook = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove from Library", role: .destructive) {
+                if let book = pendingRemovalBook {
+                    removeBook(book)
+                }
+                pendingRemovalBook = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pendingRemovalBook = nil
+            }
+        } message: {
+            Text("“\(pendingRemovalBook?.title ?? "This book")” will be removed from MoonReader's library. Your original file on disk will not be deleted.")
         }
         .safeAreaInset(edge: .bottom) {
             if isImporting {
@@ -120,251 +169,238 @@ struct RootView: View {
         }
     }
 
+    private var sidebarList: some View {
+        List(selection: $selection) {
+            Section {
+                SidebarNavRow(title: NavigationItem.library.title, systemImage: NavigationItem.library.symbol, count: books.count)
+                    .tag(NavigationItem.library)
+                SidebarNavRow(title: NavigationItem.recent.title, systemImage: NavigationItem.recent.symbol, count: readingHistory.count)
+                    .tag(NavigationItem.recent)
+                SidebarNavRow(title: NavigationItem.finished.title, systemImage: NavigationItem.finished.symbol, count: finishedCount)
+                    .tag(NavigationItem.finished)
+            } header: {
+                SidebarSectionHeader(title: "Library")
+            }
+
+            Section {
+                SidebarNavRow(title: NavigationItem.collections.title, systemImage: NavigationItem.collections.symbol, count: collections.count)
+                    .tag(NavigationItem.collections)
+                SidebarNavRow(title: NavigationItem.smartCollections.title, systemImage: NavigationItem.smartCollections.symbol, count: smartCollections.count)
+                    .tag(NavigationItem.smartCollections)
+            } header: {
+                SidebarSectionHeader(title: "Collections")
+            }
+
+            Section {
+                SidebarNavRow(title: NavigationItem.catalogs.title, systemImage: NavigationItem.catalogs.symbol)
+                    .tag(NavigationItem.catalogs)
+            } header: {
+                SidebarSectionHeader(title: "Discover")
+            }
+
+            Section {
+                SidebarNavRow(title: NavigationItem.statistics.title, systemImage: NavigationItem.statistics.symbol)
+                    .tag(NavigationItem.statistics)
+                SidebarNavRow(title: NavigationItem.settings.title, systemImage: NavigationItem.settings.symbol)
+                    .tag(NavigationItem.settings)
+            } header: {
+                SidebarSectionHeader(title: "System")
+            }
+        }
+        .listStyle(.sidebar)
+        .navigationTitle("MoonReader")
+    }
+
     @ViewBuilder
-    private var libraryContent: some View {
-        if books.isEmpty {
-            EmptyStateView(
-                title: "Your library is empty",
-                systemImage: "books.vertical",
-                message: "Import EPUB, PDF, TXT, Markdown or HTML books to get started."
+    private var detailContent: some View {
+        switch selection ?? .library {
+        case .library:
+            AllBooksView(
+                books: books,
+                collections: collections,
+                progressByBookID: progressByBookID,
+                searchText: $searchText,
+                sortOption: $sortOption,
+                formatFilter: $formatFilter,
+                viewMode: viewModeBinding,
+                selectedBookID: $selectedBookID,
+                onImport: importBooks,
+                onOpenBook: openBook,
+                onAddToCollection: add,
+                onManageTags: openTagManager,
+                onRemoveBook: { book in pendingRemovalBook = book }
             )
-        } else {
-            VStack(spacing: 0) {
-                HStack {
-                    Picker("Sort", selection: $sortOption) {
-                        Text("Recently Added").tag("Recently Added")
-                        Text("Title").tag("Title")
-                        Text("File Size").tag("File Size")
+        case .recent:
+            RecentlyReadView(
+                entries: readingHistory,
+                selectedBookID: $selectedBookID,
+                onOpenBook: openBook
+            )
+        case .finished:
+            FinishedBooksView(
+                entries: readingHistory,
+                selectedBookID: $selectedBookID,
+                onOpenBook: openBook,
+                onBrowseLibrary: { selection = .library }
+            )
+        case .collections:
+            UserCollectionsView(
+                collections: collections,
+                progressByBookID: progressByBookID,
+                selectedCollection: $selectedCollection,
+                collectionBooks: collectionBooks,
+                newCollectionName: $newCollectionName,
+                selectedBookID: $selectedBookID,
+                onCreateCollection: createCollectionFromInput,
+                onSelectCollection: { col in
+                    selectedCollection = col
+                    refreshSelectedCollection()
+                },
+                onBackToList: {
+                    selectedCollection = nil
+                    collectionBooks = []
+                },
+                onOpenBook: openBook,
+                onRemoveFromCollection: removeFromCollection
+            )
+        case .smartCollections:
+            SmartCollectionsView(
+                smartCollections: smartCollections,
+                progressByBookID: progressByBookID,
+                selectedRule: $selectedSmartCollection,
+                matchingBooks: smartCollectionBooks,
+                selectedBookID: $selectedBookID,
+                onNewRule: { isSmartCollectionEditorPresented = true },
+                onSelectRule: { rule in
+                    selectedSmartCollection = rule
+                    smartCollectionBooks = (try? evaluateSmartCollection(collectionId: rule.id)) ?? []
+                },
+                onDeleteRule: { rule in
+                    try? deleteSmartCollection(collectionId: rule.id)
+                    if selectedSmartCollection?.id == rule.id {
+                        selectedSmartCollection = nil
+                        smartCollectionBooks = []
                     }
-                    .frame(maxWidth: 190)
+                    refreshLibrary()
+                },
+                onBackToList: {
+                    selectedSmartCollection = nil
+                    smartCollectionBooks = []
+                },
+                onOpenBook: openBook
+            )
+        case .catalogs:
+            CatalogBrowserView(onImported: refreshLibrary)
+        case .statistics:
+            ReadingStatisticsView(summary: readingStats, advanced: advancedStats)
+        case .settings:
+            SettingsView(info: coreInfo, onLibraryMutated: refreshLibrary)
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var libraryToolbarItems: some ToolbarContent {
+        if (selection ?? .library) == .library {
+            ToolbarItem(placement: .automatic) {
+                Picker("View Mode", selection: viewModeBinding) {
+                    ForEach(LibraryViewMode.allCases) { mode in
+                        Label(mode.rawValue, systemImage: mode.symbol).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .help("Switch between Grid and List views")
+            }
+
+            ToolbarItem(placement: .automatic) {
+                Menu {
+                    Picker("Sort By", selection: $sortOption) {
+                        ForEach(LibrarySortOption.allCases) { option in
+                            Text(option.rawValue).tag(option)
+                        }
+                    }
+                    Divider()
                     Picker("Format", selection: $formatFilter) {
                         Text("All Formats").tag("All Formats")
-                        ForEach(["EPUB", "PDF", "TXT", "Markdown", "HTML", "CBZ", "FB2", "RTF", "DOCX", "ODT"], id: \.self) { format in
-                            Text(format).tag(format)
+                        ForEach(["EPUB", "PDF", "TXT", "Markdown", "HTML", "CBZ", "FB2", "RTF", "DOCX", "ODT"], id: \.self) { fmt in
+                            Text(fmt).tag(fmt)
                         }
                     }
-                    .frame(maxWidth: 160)
-                    Button("Duplicates…") {
-                        isDuplicateSheetPresented = true
-                    }
-                    .controlSize(.small)
-                    Button("Bulk Edit…") {
-                        isBulkEditPresented = true
-                    }
-                    .controlSize(.small)
-                    Spacer()
-                    Text("\(displayedBooks.count) books")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                } label: {
+                    Label("Filter & Sort", systemImage: "line.3.horizontal.decrease.circle")
                 }
-                .padding([.horizontal, .top])
-                if displayedBooks.isEmpty {
-                    EmptyStateView(
-                        title: "No matching books",
-                        systemImage: "line.3.horizontal.decrease",
-                        message: "Try changing the format filter."
-                    )
-                } else {
-                    List(displayedBooks, id: \.id) { book in
-                        HStack(spacing: 12) {
-                            BookCoverView(
-                                path: book.coverPath,
-                                fallbackSymbol: symbol(for: book.format)
-                            )
+                .help("Sort and filter library")
+            }
 
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(book.title)
-                                    .font(.headline)
-                                Text("\(book.author.map { $0 + " · " } ?? "")\(book.format.displayName) · \(ByteCountFormatter.string(fromByteCount: Int64(book.fileSize), countStyle: .file))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Read") {
-                                openBook(book)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("\(book.title), \(book.format.displayName)")
-                        .accessibilityHint("Double-click or press Read to open reader, or open context menu for actions.")
-                        .onTapGesture(count: 2) {
+            ToolbarItem(placement: .automatic) {
+                Menu {
+                    if let selectedID = selectedBookID,
+                       let book = books.first(where: { $0.id == selectedID }) {
+                        Button("Open “\(book.title)”") {
                             openBook(book)
                         }
-                        .contextMenu {
-                            Button("Read") {
-                                openBook(book)
-                            }
-                            Menu("Add to Collection") {
-                                if collections.isEmpty {
-                                    Text("Create a collection first")
-                                } else {
-                                    ForEach(collections, id: \.id) { collection in
-                                        Button(collection.name) {
-                                            add(book, to: collection)
-                                        }
-                                    }
-                                }
-                            }
-                            Button("Manage Tags…") {
-                                openTagManager(for: book)
-                            }
-                            Button("Remove from Library", role: .destructive) {
-                                removeBook(book)
-                            }
-                        }
+                        .keyboardShortcut("o", modifiers: [.command])
+                        Divider()
                     }
-                    .listStyle(.inset)
+                    Button("Find Duplicates…") {
+                        isDuplicateSheetPresented = true
+                    }
+                    Button("Bulk Edit Metadata…") {
+                        isBulkEditPresented = true
+                    }
+                    .disabled(books.isEmpty)
+                } label: {
+                    Label("Library Actions", systemImage: "ellipsis.circle")
                 }
+                .help("Library management tools")
             }
-            .navigationTitle("Library (\(books.count))")
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Button(action: importBooks) {
+                Label("Import", systemImage: "plus")
+            }
+            .keyboardShortcut("i", modifiers: [.command])
+            .help("Import books into library (⌘I)")
         }
     }
 
-    @ViewBuilder
-    private var recentReadingContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let stats = readingStats {
-                HStack(spacing: 12) {
-                    StatCardView(
-                        title: "Total Reading",
-                        value: MoonReaderFormatters.readingDuration(seconds: stats.totalReadingSeconds),
-                        symbol: "clock"
-                    )
-                    StatCardView(
-                        title: "Today",
-                        value: MoonReaderFormatters.readingDuration(seconds: stats.todayReadingSeconds),
-                        symbol: "sun.max"
-                    )
-                    StatCardView(
-                        title: "Streak",
-                        value: "\(stats.activeDaysStreak)d",
-                        symbol: "flame"
-                    )
-                    StatCardView(
-                        title: "Books Started",
-                        value: "\(stats.booksStarted)",
-                        symbol: "book.closed"
-                    )
-                }
-                .padding(.horizontal)
-                .padding(.top)
+    private var importProgressView: some View {
+        MoonReaderNoticeBanner(
+            systemImage: "arrow.down.doc",
+            message: "Importing \(importCompleted) of \(importTotal) · \(currentImportDetail)",
+            tone: .info
+        ) {
+            ProgressView(value: Double(importCompleted), total: Double(max(importTotal, 1)))
+                .frame(width: 140)
+            Button("Cancel", role: .cancel) {
+                importCancellation?.cancel()
             }
-
-            if let advancedStats {
-                AdvancedStatsPanel(stats: advancedStats)
-                    .padding(.horizontal)
-            }
-
-            if readingHistory.isEmpty {
-                EmptyStateView(
-                    title: "No recent books",
-                    systemImage: "clock",
-                    message: "Open a book from your library to track reading progress and history."
-                )
-            } else {
-                List(readingHistory, id: \.book.id) { entry in
-                    HStack(spacing: 12) {
-                        BookCoverView(
-                            path: entry.book.coverPath,
-                            fallbackSymbol: symbol(for: entry.book.format)
-                        )
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(entry.book.title)
-                                .font(.headline)
-                            HStack(spacing: 8) {
-                                ProgressView(value: entry.progressFraction)
-                                    .frame(width: 110)
-                                Text("\(Int((entry.progressFraction * 100).rounded()))%")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                Text("· \(MoonReaderFormatters.readingDuration(seconds: entry.totalSeconds))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        Button("Continue") {
-                            openBook(entry.book)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-                    .padding(.vertical, 4)
-                }
-                .listStyle(.inset)
-            }
+            .controlSize(.small)
         }
-        .navigationTitle("Recently Read")
+        .padding(.horizontal, MoonReaderSpacing.lg)
+        .padding(.vertical, MoonReaderSpacing.sm)
+        .background(.bar)
     }
 
-    private var displayedBooks: [BookRecord] {
-        var result = books.filter { book in
-            formatFilter == "All Formats" || book.format.displayName == formatFilter
-        }
-        switch sortOption {
-        case "Title":
-            result.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-        case "File Size":
-            result.sort { $0.fileSize > $1.fileSize }
-        default:
-            result.sort { $0.importedAt > $1.importedAt }
-        }
-        return result
-    }
-
-    private var tagManagementSheet: some View {
-        NavigationStack {
-            Form {
-                Section("Tags for \(selectedBookForTags?.title ?? "Book")") {
-                    if tags.isEmpty {
-                        Text("Create a tag below to get started.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(tags, id: \.id) { tag in
-                            Toggle(tag.name, isOn: Binding(
-                                get: { selectedBookTagIDs.contains(tag.id) },
-                                set: { updateTagAssignment($0, tag: tag) }
-                            ))
-                        }
-                    }
-                }
-                Section("Create Tag") {
-                    HStack {
-                        TextField("Tag name", text: $newTagName)
-                        Button("Add") {
-                            createTagFromInput()
-                        }
-                        .disabled(newTagName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-            }
-            .navigationTitle("Manage Tags")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { isTagSheetPresented = false }
-                }
-            }
-        }
-        .frame(minWidth: 360, minHeight: 420)
+    private func openBook(_ book: BookRecord) {
+        selectedBookID = book.id
+        activeReaderSession = ReaderSession(
+            id: "\(book.id)-\(UUID().uuidString)",
+            book: book
+        )
     }
 
     private func openTagManager(for book: BookRecord) {
         do {
-            selectedBookForTags = book
             tags = try listTags()
             selectedBookTagIDs = Set(try listTagsForBook(bookId: book.id).map(\.id))
-            isTagSheetPresented = true
+            tagManagerTarget = TagManagerTarget(id: book.id, book: book)
         } catch {
-            errorMessage = "Could not load tags: \(error)"
+            errorMessage = "Could not load tags: \(error.localizedDescription)"
         }
     }
 
-    private func updateTagAssignment(_ isAssigned: Bool, tag: TagRecord) {
-        guard let book = selectedBookForTags else { return }
+    private func updateTagAssignment(_ isAssigned: Bool, book: BookRecord, tag: TagRecord) {
         do {
             if isAssigned {
                 try addTagToBook(bookId: book.id, tagId: tag.id)
@@ -374,7 +410,7 @@ struct RootView: View {
                 selectedBookTagIDs.remove(tag.id)
             }
         } catch {
-            errorMessage = "Could not update book tags: \(error)"
+            errorMessage = "Could not update book tags: \(error.localizedDescription)"
         }
     }
 
@@ -386,169 +422,8 @@ struct RootView: View {
             newTagName = ""
             tags = try listTags()
         } catch {
-            errorMessage = "Could not create tag: \(error)"
+            errorMessage = "Could not create tag: \(error.localizedDescription)"
         }
-    }
-
-    private var collectionsContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                if selectedCollection != nil {
-                    Button {
-                        selectedCollection = nil
-                        collectionBooks = []
-                    } label: {
-                        Label("All Collections", systemImage: "chevron.left")
-                    }
-                    .buttonStyle(.borderless)
-                }
-                TextField("New collection name", text: $newCollectionName)
-                    .textFieldStyle(.roundedBorder)
-                Button("Create") {
-                    createCollectionFromInput()
-                }
-                .disabled(newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("New Smart Rule…") {
-                    isSmartCollectionEditorPresented = true
-                }
-            }
-            if let selectedSmart = selectedSmartCollection {
-                HStack {
-                    Button {
-                        selectedSmartCollection = nil
-                        smartCollectionBooks = []
-                    } label: {
-                        Label("All Collections", systemImage: "chevron.left")
-                    }
-                    .buttonStyle(.borderless)
-                    Spacer()
-                    Button("Delete Smart Rule", role: .destructive) {
-                        try? deleteSmartCollection(collectionId: selectedSmart.id)
-                        selectedSmartCollection = nil
-                        refreshLibrary()
-                    }
-                    .controlSize(.small)
-                }
-                if smartCollectionBooks.isEmpty {
-                    EmptyStateView(
-                        title: "No books match this rule",
-                        systemImage: "sparkles",
-                        message: "Adjust the smart collection criteria or import matching books."
-                    )
-                } else {
-                    List(smartCollectionBooks, id: \.id) { book in
-                        HStack {
-                            Image(systemName: symbol(for: book.format))
-                                .foregroundStyle(.secondary)
-                            Text(book.title).font(.headline)
-                            Spacer()
-                            Text(book.format.displayName).font(.caption).foregroundStyle(.secondary)
-                            Button("Read") {
-                                openBook(book)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) {
-                            openBook(book)
-                        }
-                    }
-                    .listStyle(.inset)
-                }
-            } else if let selectedCollection {
-                if collectionBooks.isEmpty {
-                    EmptyStateView(
-                        title: "This collection is empty",
-                        systemImage: "books.vertical",
-                        message: "Add books from the Library using each book's context menu."
-                    )
-                } else {
-                    List(collectionBooks, id: \.id) { book in
-                        HStack {
-                            Image(systemName: symbol(for: book.format))
-                                .foregroundStyle(.secondary)
-                            VStack(alignment: .leading) {
-                                Text(book.title).font(.headline)
-                                Text(book.format.displayName)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Read") {
-                                openBook(book)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) {
-                            openBook(book)
-                        }
-                        .contextMenu {
-                            Button("Read") {
-                                openBook(book)
-                            }
-                            Button("Remove from Collection", role: .destructive) {
-                                do {
-                                    try removeBookFromCollection(bookId: book.id, collectionId: selectedCollection.id)
-                                    refreshSelectedCollection()
-                                } catch {
-                                    errorMessage = "Could not remove book from collection: \(error)"
-                                }
-                            }
-                        }
-                    }
-                    .listStyle(.inset)
-                }
-            } else if collections.isEmpty && smartCollections.isEmpty {
-                EmptyStateView(
-                    title: "No collections yet",
-                    systemImage: "square.grid.2x2",
-                    message: "Create collections or smart rules to organise your reading library."
-                )
-            } else {
-                List {
-                    if !smartCollections.isEmpty {
-                        Section("Smart Collections") {
-                            ForEach(smartCollections, id: \.id) { rule in
-                                Button {
-                                    selectedSmartCollection = rule
-                                    smartCollectionBooks = (try? evaluateSmartCollection(collectionId: rule.id)) ?? []
-                                } label: {
-                                    Label(rule.name, systemImage: "sparkles")
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    if !collections.isEmpty {
-                        Section("Collections") {
-                            ForEach(collections, id: \.id) { collection in
-                                Button {
-                                    selectedCollection = collection
-                                    refreshSelectedCollection()
-                                } label: {
-                                    Label(collection.name, systemImage: "folder")
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-                .listStyle(.inset)
-            }
-            Spacer()
-        }
-        .padding()
-        .navigationTitle(selectedCollection?.name ?? "Collections")
-    }
-
-    private func openBook(_ book: BookRecord) {
-        activeReaderSession = ReaderSession(
-            id: "\(book.id)-\(UUID().uuidString)",
-            book: book
-        )
     }
 
     private func add(_ book: BookRecord, to collection: CollectionRecord) {
@@ -558,16 +433,16 @@ struct RootView: View {
                 refreshSelectedCollection()
             }
         } catch {
-            errorMessage = "Could not add book to collection: \(error)"
+            errorMessage = "Could not add book to collection: \(error.localizedDescription)"
         }
     }
 
-    private func refreshSelectedCollection() {
-        guard let selectedCollection else { return }
+    private func removeFromCollection(_ book: BookRecord, from collection: CollectionRecord) {
         do {
-            collectionBooks = try listBooksInCollection(collectionId: selectedCollection.id)
+            try removeBookFromCollection(bookId: book.id, collectionId: collection.id)
+            refreshSelectedCollection()
         } catch {
-            errorMessage = "Could not load collection: \(error)"
+            errorMessage = "Could not remove book from collection: \(error.localizedDescription)"
         }
     }
 
@@ -575,56 +450,45 @@ struct RootView: View {
         let name = newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         do {
-            _ = try createCollection(name: name)
+            let created = try createCollection(name: name)
             newCollectionName = ""
-            refreshLibrary()
+            collections = try listCollections()
+            selectedCollection = created
+            refreshSelectedCollection()
         } catch {
-            errorMessage = "Could not create collection: \(error)"
+            errorMessage = "Could not create collection: \(error.localizedDescription)"
         }
     }
 
-    private var importProgressView: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                ProgressView(value: Double(importCompleted), total: Double(max(importTotal, 1)))
-                    .progressViewStyle(.linear)
-                Text("\(importCompleted)/\(importTotal)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: 12) {
-                Text(currentImportDetail)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer()
-                Button("Cancel after current file", role: .cancel) {
-                    importCancellation?.cancel()
-                }
-                .controlSize(.small)
-            }
+    private func refreshSelectedCollection() {
+        guard let selectedCollection else {
+            collectionBooks = []
+            return
         }
-        .padding(.horizontal)
-        .padding(.vertical, 10)
-        .background(.bar)
+        do {
+            collectionBooks = try listBooksInCollection(collectionId: selectedCollection.id)
+        } catch {
+            errorMessage = "Could not load collection: \(error.localizedDescription)"
+        }
     }
 
-    @MainActor
     private func importBooks() {
-        guard !isImporting else { return }
         let panel = NSOpenPanel()
-        panel.title = "Import Books"
-        panel.message = "Choose EPUB, PDF, CBZ, FB2, RTF, DOCX, ODT, TXT, Markdown or HTML files."
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [
-            "epub", "pdf", "txt", "md", "markdown", "html", "htm", "cbz", "fb2", "rtf", "docx", "odt"
-        ]
-            .compactMap { UTType(filenameExtension: $0, conformingTo: .item) }
-
-        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        var contentTypes: [UTType] = [.epub, .pdf, .plainText, .html]
+        for ext in ["md", "markdown", "cbz", "fb2", "rtf", "docx", "odt"] {
+            if let ut = UTType(filenameExtension: ext) {
+                contentTypes.append(ut)
+            }
+        }
+        panel.allowedContentTypes = contentTypes
+        panel.message = "Choose EPUB, PDF, CBZ, FB2, RTF, DOCX, ODT, TXT, Markdown or HTML files to import."
+        guard panel.runModal() == .OK else { return }
 
         let urls = panel.urls
+        guard !urls.isEmpty else { return }
+
         let cancellation = ImportCancellation()
         importCancellation = cancellation
         isImporting = true
@@ -632,10 +496,7 @@ struct RootView: View {
         importTotal = urls.count
         currentImportDetail = "Preparing import…"
 
-        // File hashing and EPUB inspection run away from the main thread. The Rust
-        // importer streams the source file in fixed-size chunks instead of loading
-        // the entire document into memory.
-        DispatchQueue.global(qos: .userInitiated).async { [urls, cancellation] in
+        DispatchQueue.global(qos: .userInitiated).async {
             var failures: [String] = []
             var completed = 0
             var wasCancelled = false
@@ -645,10 +506,9 @@ struct RootView: View {
                     wasCancelled = true
                     break
                 }
-
-                let hasAccess = url.startAccessingSecurityScopedResource()
+                let hasSecurityScope = url.startAccessingSecurityScopedResource()
                 defer {
-                    if hasAccess {
+                    if hasSecurityScope {
                         url.stopAccessingSecurityScopedResource()
                     }
                 }
@@ -659,7 +519,7 @@ struct RootView: View {
                     countStyle: .file
                 )
                 let detail = fileSize >= 100 * 1024 * 1024
-                    ? "\(url.lastPathComponent) · \(sizeLabel) · large file, hashing in background"
+                    ? "\(url.lastPathComponent) · \(sizeLabel) · large file"
                     : "\(url.lastPathComponent) · \(sizeLabel)"
                 DispatchQueue.main.async {
                     self.currentImportDetail = detail
@@ -692,7 +552,7 @@ struct RootView: View {
                         bookmarkData: bookmark.base64EncodedString()
                     )
                 } catch {
-                    failures.append("\(url.lastPathComponent): \(error)")
+                    failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 }
 
                 completed += 1
@@ -732,6 +592,10 @@ struct RootView: View {
             readingStats = try? getReadingStatistics()
             advancedStats = try? getAdvancedReadingStatistics()
             restoreSecurityScopedAccess(for: books)
+            refreshSelectedCollection()
+            if let rule = selectedSmartCollection {
+                smartCollectionBooks = (try? evaluateSmartCollection(collectionId: rule.id)) ?? []
+            }
         } catch {
             errorMessage = String(describing: error)
         }
@@ -770,7 +634,7 @@ struct RootView: View {
                     )
                 }
             } catch {
-                errorMessage = "Could not restore access to \(book.title): \(error)"
+                errorMessage = "Could not restore access to \(book.title): \(error.localizedDescription)"
             }
         }
     }
@@ -781,373 +645,33 @@ struct RootView: View {
                 url.stopAccessingSecurityScopedResource()
             }
             try MoonReaderCore.removeBook(bookId: book.id)
+            if selectedBookID == book.id { selectedBookID = nil }
             refreshLibrary()
         } catch {
             errorMessage = String(describing: error)
         }
-    }
-
-    private func symbol(for format: BookFormat) -> String {
-        switch format {
-        case .epub: "book"
-        case .pdf: "doc.richtext"
-        case .cbz: "photo.on.rectangle"
-        case .text, .markdown, .html, .fb2, .rtf, .docx, .odt: "doc.text"
-        }
-    }
-}
-
-extension BookFormat {
-    var displayName: String {
-        switch self {
-        case .epub: "EPUB"
-        case .pdf: "PDF"
-        case .text: "TXT"
-        case .markdown: "Markdown"
-        case .html: "HTML"
-        case .cbz: "CBZ"
-        case .fb2: "FB2"
-        case .rtf: "RTF"
-        case .docx: "DOCX"
-        case .odt: "ODT"
-        }
-    }
-}
-
-private struct StatCardView: View {
-    let title: String
-    let value: String
-    let symbol: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(title, systemImage: symbol)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.title3.weight(.semibold))
-                .monospacedDigit()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(.quaternary.opacity(0.5))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-}
-
-enum MoonReaderFormatters {
-    static func readingDuration(seconds: UInt64) -> String {
-        if seconds < 60 {
-            return "\(seconds)s"
-        }
-        let minutes = seconds / 60
-        if minutes < 60 {
-            return "\(minutes)m"
-        }
-        let hours = minutes / 60
-        let remainingMinutes = minutes % 60
-        return remainingMinutes == 0 ? "\(hours)h" : "\(hours)h \(remainingMinutes)m"
-    }
-}
-
-private struct BookCoverView: View {
-    let path: String?
-    let fallbackSymbol: String
-
-    var body: some View {
-        Group {
-            if let path, let image = NSImage(contentsOfFile: path) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Image(systemName: fallbackSymbol)
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(.secondary)
-                    .padding(8)
-            }
-        }
-        .frame(width: 40, height: 56)
-        .background(.quaternary)
-        .clipShape(RoundedRectangle(cornerRadius: 5))
-        .accessibilityHidden(true)
-    }
-}
-
-private struct AdvancedStatsPanel: View {
-    let stats: AdvancedReadingStats
-
-    private var maxDailySeconds: UInt64 {
-        max(1, stats.last14Days.map(\.totalSeconds).max() ?? 1)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 16) {
-                Text("Avg session: \(MoonReaderFormatters.readingDuration(seconds: stats.averageSessionSeconds))")
-                Text("Longest: \(MoonReaderFormatters.readingDuration(seconds: stats.longestSessionSeconds))")
-                Text("Completed: \(stats.summary.booksCompleted)")
-                Spacer()
-                ForEach(stats.byFormat.prefix(4), id: \.format) { item in
-                    Text("\(item.format.displayName): \(item.booksCount)")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .font(.caption)
-
-            HStack(alignment: .bottom, spacing: 6) {
-                ForEach(stats.last14Days, id: \.dayEpoch) { bucket in
-                    let height = max(4, CGFloat(bucket.totalSeconds) / CGFloat(maxDailySeconds) * 44)
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(bucket.totalSeconds > 0 ? Color.accentColor : Color.secondary.opacity(0.2))
-                        .frame(height: height)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityLabel("Reading \(MoonReaderFormatters.readingDuration(seconds: bucket.totalSeconds))")
-                }
-            }
-            .frame(height: 48, alignment: .bottom)
-        }
-        .padding(12)
-        .background(.quaternary.opacity(0.35))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-    }
-}
-
-private struct CoreInfoView: View {
-    let info: AppInfo
-    let onLibraryMutated: () -> Void
-    @StateObject private var translationSettings = TranslationSettingsStore()
-    @StateObject private var catalogSettings = CatalogNetworkSettingsStore()
-    @State private var backupStatusMessage: String?
-    @State private var integrityReport: LibraryIntegrityReport?
-    @State private var pendingRestoreURL: URL?
-    @State private var isRestoreConfirmPresented = false
-
-    var body: some View {
-        Form {
-            Section("Application") {
-                LabeledContent("Name", value: info.name)
-                LabeledContent("Version", value: info.version)
-                LabeledContent("Platform", value: info.platform)
-            }
-
-            Section("Backup & Recovery") {
-                HStack(spacing: 12) {
-                    Button("Create Backup (.mrbackup)…") {
-                        createBackup()
-                    }
-                    .accessibilityHint("Saves a checksummed SQLite snapshot and cover cache archive.")
-
-                    Button("Restore from Backup…") {
-                        chooseBackupForRestore()
-                    }
-                    .accessibilityHint("Validates and restores a MoonReader backup after creating a safety snapshot.")
-
-                    Button("Verify Integrity") {
-                        runIntegrityCheck()
-                    }
-                    .accessibilityHint("Checks SQLite integrity and verifies imported book paths.")
-                }
-
-                if let backupStatusMessage {
-                    Text(backupStatusMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                if let report = integrityReport {
-                    LabeledContent(
-                        "Database Check",
-                        value: report.databaseOk ? "Healthy (\(report.totalBooks) books)" : report.integrityMessage
-                    )
-                    if !report.missingBooks.isEmpty {
-                        ForEach(report.missingBooks, id: \.bookId) { missing in
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(missing.title).font(.subheadline)
-                                    Text(missing.expectedPath)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                                Spacer()
-                                Button("Locate File…") {
-                                    relinkMissingBook(missing)
-                                }
-                                .controlSize(.small)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Section("Online Catalogs (OPDS / Calibre)") {
-                Toggle(
-                    "Allow explicit OPDS and Calibre network requests",
-                    isOn: $catalogSettings.isExplicitNetworkEnabled
-                )
-                Text("Disabled by default. Requests run only when you connect or import a book.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("Optional Translation Network") {
-                Toggle(
-                    "Allow explicit translation requests",
-                    isOn: $translationSettings.isExplicitNetworkEnabled
-                )
-                TextField(
-                    "Translation endpoint URL (e.g. http://localhost:5000/translate)",
-                    text: $translationSettings.endpointURLString
-                )
-                Text("Disabled by default. Reading, search, and macOS Dictionary lookup remain 100% offline.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section {
-                Label("Rust core connected", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-            }
-        }
-        .formStyle(.grouped)
-        .padding()
-        .frame(maxWidth: 600)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle("Settings")
-        .confirmationDialog(
-            "Restore Library Backup?",
-            isPresented: $isRestoreConfirmPresented,
-            titleVisibility: .visible
-        ) {
-            Button("Restore Backup", role: .destructive) {
-                performConfirmedRestore()
-            }
-            Button("Cancel", role: .cancel) {
-                pendingRestoreURL = nil
-            }
-        } message: {
-            Text("MoonReader will save a pre-restore safety copy of your current database before restoring.")
-        }
-    }
-
-    private func createBackup() {
-        let panel = NSSavePanel()
-        panel.title = "Create Library Backup"
-        panel.nameFieldStringValue = "MoonReader-Backup.mrbackup"
-        panel.allowedContentTypes = [UTType(filenameExtension: "mrbackup") ?? .zip]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let summary = try createLibraryBackup(destinationPath: url.path)
-            backupStatusMessage = "Backed up \(summary.bookCount) books and \(summary.coverCount) covers (BLAKE3: \(summary.databaseBlake3.prefix(12))…)."
-        } catch {
-            backupStatusMessage = "Backup failed: \(error)"
-        }
-    }
-
-    private func chooseBackupForRestore() {
-        let panel = NSOpenPanel()
-        panel.title = "Restore Library Backup"
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.allowedContentTypes = [UTType(filenameExtension: "mrbackup") ?? .zip]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        pendingRestoreURL = url
-        isRestoreConfirmPresented = true
-    }
-
-    private func performConfirmedRestore() {
-        guard let url = pendingRestoreURL else { return }
-        pendingRestoreURL = nil
-        do {
-            let summary = try restoreLibraryBackup(archivePath: url.path)
-            backupStatusMessage = "Restored \(summary.bookCount) books and \(summary.coverCount) covers. A pre-restore safety copy was saved."
-            runIntegrityCheck()
-            onLibraryMutated()
-        } catch {
-            backupStatusMessage = "Restore failed: \(error)"
-        }
-    }
-
-    private func runIntegrityCheck() {
-        do {
-            integrityReport = try verifyLibraryIntegrity()
-        } catch {
-            backupStatusMessage = "Integrity check failed: \(error)"
-        }
-    }
-
-    private func relinkMissingBook(_ missing: MissingBookEntry) {
-        let panel = NSOpenPanel()
-        panel.title = "Locate “\(missing.title)”"
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let hasAccess = url.startAccessingSecurityScopedResource()
-        defer {
-            if hasAccess { url.stopAccessingSecurityScopedResource() }
-        }
-        do {
-            let updated = try relinkBookFile(bookId: missing.bookId, newFilePath: url.path)
-            if let bookmark = try? url.bookmarkData(
-                options: [.withSecurityScope],
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            ) {
-                try? storeBookmark(bookId: updated.id, bookmarkData: bookmark.base64EncodedString())
-            }
-            runIntegrityCheck()
-            onLibraryMutated()
-        } catch {
-            backupStatusMessage = "Relink failed: \(error)"
-        }
-    }
-}
-
-private struct EmptyStateView: View {
-    let title: String
-    let systemImage: String
-    var message: String? = nil
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 40, weight: .regular))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
-            Text(title)
-                .font(.title2)
-                .fontWeight(.semibold)
-
-            if let message {
-                Text(message)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 360)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(32)
     }
 }
 
 enum NavigationItem: String, CaseIterable {
     case library
     case recent
+    case finished
     case collections
+    case smartCollections
     case catalogs
+    case statistics
     case settings
 
     var title: String {
         switch self {
-        case .library: "Library"
+        case .library: "All Books"
         case .recent: "Recently Read"
-        case .collections: "Collections"
+        case .finished: "Finished"
+        case .collections: "User Collections"
+        case .smartCollections: "Smart Collections"
         case .catalogs: "Online Catalogs"
+        case .statistics: "Reading Statistics"
         case .settings: "Settings"
         }
     }
@@ -1156,8 +680,11 @@ enum NavigationItem: String, CaseIterable {
         switch self {
         case .library: "books.vertical"
         case .recent: "clock"
-        case .collections: "square.grid.2x2"
+        case .finished: "checkmark.circle"
+        case .collections: "folder"
+        case .smartCollections: "sparkles"
         case .catalogs: "globe"
+        case .statistics: "chart.bar.xaxis"
         case .settings: "gearshape"
         }
     }

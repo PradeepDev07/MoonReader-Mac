@@ -146,32 +146,30 @@ struct DuplicateManagerSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        NavigationStack {
+        MoonReaderSheetContainer(
+            title: "Duplicate Manager",
+            subtitle: groups.isEmpty ? nil : "\(groups.count) duplicate \(groups.count == 1 ? "group" : "groups") found",
+            minWidth: 560,
+            minHeight: 440
+        ) {
             Group {
                 if groups.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "checkmark.seal")
-                            .font(.largeTitle)
-                            .foregroundStyle(.green)
-                        Text("No duplicate books detected")
-                            .font(.headline)
-                        Text("Exact BLAKE3 hashes and normalized title/author matches are checked automatically.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding()
+                    MoonReaderEmptyState(
+                        title: "No Duplicate Books Detected",
+                        systemImage: "checkmark.seal",
+                        message: "Exact BLAKE3 hashes and normalized title/author matches are checked automatically."
+                    )
                 } else {
                     List(groups, id: \.groupKey) { group in
                         Section(header: Text(label(for: group.reason))) {
                             ForEach(group.books, id: \.id) { book in
-                                HStack {
+                                HStack(spacing: MoonReaderSpacing.sm) {
                                     Image(systemName: selectedPrimary(for: group) == book.id ? "largecircle.fill.circle" : "circle")
                                         .foregroundStyle(Color.accentColor)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(book.title).font(.headline)
+                                        Text(book.title).font(MoonReaderTypography.cardTitle)
                                         Text("\(book.format.displayName) · \(ByteCountFormatter.string(fromByteCount: Int64(book.fileSize), countStyle: .file)) · \(book.filePath)")
-                                            .font(.caption)
+                                            .font(MoonReaderTypography.captionMeta)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                             .truncationMode(.middle)
@@ -181,6 +179,7 @@ struct DuplicateManagerSheet: View {
                                 .onTapGesture {
                                     selectedPrimaryByGroup[group.groupKey] = book.id
                                 }
+                                .accessibilityAddTraits(selectedPrimary(for: group) == book.id ? .isSelected : [])
                             }
                             Button("Merge Group into Selected Primary") {
                                 merge(group: group)
@@ -189,24 +188,15 @@ struct DuplicateManagerSheet: View {
                             .controlSize(.small)
                         }
                     }
+                    .listStyle(.inset)
                 }
             }
-            .navigationTitle("Duplicate Manager")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .alert("Duplicate Merge Error", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
-            }
+        } footer: {
+            Spacer()
+            Button("Done") { dismiss() }
+                .buttonStyle(.borderedProminent)
         }
-        .frame(minWidth: 540, minHeight: 420)
+        .moonReaderErrorAlert(title: "Duplicate Merge Error", message: $errorMessage)
         .onAppear(perform: reload)
     }
 
@@ -259,7 +249,12 @@ struct BulkEditMetadataSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        NavigationStack {
+        MoonReaderSheetContainer(
+            title: "Bulk Edit Metadata",
+            subtitle: "\(selectedBookIDs.count) of \(books.count) books selected",
+            minWidth: 520,
+            minHeight: 500
+        ) {
             Form {
                 Section("Select Books (\(selectedBookIDs.count) selected)") {
                     List(books, id: \.id) { book in
@@ -270,7 +265,7 @@ struct BulkEditMetadataSheet: View {
                             }
                         ))
                     }
-                    .frame(height: 150)
+                    .frame(height: 160)
                 }
 
                 Section("Metadata Updates (leave blank to keep existing)") {
@@ -305,26 +300,14 @@ struct BulkEditMetadataSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Bulk Edit Metadata")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Apply") { applyPatch() }
-                        .disabled(selectedBookIDs.isEmpty)
-                }
-            }
-            .alert("Bulk Edit Error", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
-            }
+        } footer: {
+            Button("Cancel", role: .cancel) { dismiss() }
+            Spacer()
+            Button("Apply") { applyPatch() }
+                .buttonStyle(.borderedProminent)
+                .disabled(selectedBookIDs.isEmpty)
         }
-        .frame(minWidth: 500, minHeight: 480)
+        .moonReaderErrorAlert(title: "Bulk Edit Error", message: $errorMessage)
         .onAppear {
             selectedBookIDs = Set(books.map(\.id))
         }
@@ -364,7 +347,12 @@ struct SmartCollectionEditorSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        NavigationStack {
+        MoonReaderSheetContainer(
+            title: "New Smart Collection",
+            subtitle: "Match library books dynamically by metadata or status.",
+            minWidth: 440,
+            minHeight: 400
+        ) {
             Form {
                 TextField("Smart Collection Name", text: $name)
                 TextField("Search text contains", text: $queryText)
@@ -390,26 +378,14 @@ struct SmartCollectionEditorSheet: View {
                 Toggle("Currently in progress only", isOn: $inProgressOnly)
             }
             .formStyle(.grouped)
-            .navigationTitle("New Smart Collection")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") { saveRule() }
-                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .alert("Smart Collection Error", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
-            }
+        } footer: {
+            Button("Cancel", role: .cancel) { dismiss() }
+            Spacer()
+            Button("Create") { saveRule() }
+                .buttonStyle(.borderedProminent)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .frame(minWidth: 420, minHeight: 380)
+        .moonReaderErrorAlert(title: "Smart Collection Error", message: $errorMessage)
     }
 
     private func saveRule() {
@@ -466,76 +442,78 @@ struct CatalogBrowserView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Picker("Type", selection: $serverKind) {
-                    ForEach(CatalogServerKind.allCases) { kind in
-                        Text(kind.rawValue).tag(kind)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: MoonReaderSpacing.md) {
+                HStack(spacing: MoonReaderSpacing.md) {
+                    Picker("Type", selection: $serverKind) {
+                        ForEach(CatalogServerKind.allCases) { kind in
+                            Text(kind.rawValue).tag(kind)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 220)
+
+                    TextField(
+                        serverKind == .opds ? "https://example.org/opds" : "http://localhost:8080",
+                        text: $urlInput
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { loadCatalog() }
+
+                    Button("Connect") {
+                        loadCatalog()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isLoading || urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                if !settings.isExplicitNetworkEnabled {
+                    MoonReaderNoticeBanner(
+                        systemImage: "network.slash",
+                        message: "Network catalog access is off by default. Enable explicit OPDS/Calibre access to connect.",
+                        tone: .warning
+                    ) {
+                        Button("Enable Now") {
+                            settings.isExplicitNetworkEnabled = true
+                        }
+                        .controlSize(.small)
                     }
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 220)
 
-                TextField(
-                    serverKind == .opds ? "https://example.org/opds" : "http://localhost:8080",
-                    text: $urlInput
-                )
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { loadCatalog() }
-
-                Button("Connect") {
-                    loadCatalog()
+                if let statusMessage {
+                    Text(statusMessage)
+                        .font(MoonReaderTypography.captionMeta)
+                        .foregroundStyle(.secondary)
                 }
-                .disabled(isLoading || urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .padding(MoonReaderSpacing.lg)
+            .background(.bar)
 
-            if !settings.isExplicitNetworkEnabled {
-                HStack {
-                    Image(systemName: "network.slash")
-                    Text("Network catalog access is disabled by default. Enable explicit OPDS/Calibre access in Settings to connect.")
-                        .font(.caption)
-                    Spacer()
-                    Button("Enable Now") {
-                        settings.isExplicitNetworkEnabled = true
-                    }
-                    .controlSize(.small)
-                }
-                .padding(10)
-                .background(.orange.opacity(0.14))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-
-            if let statusMessage {
-                Text(statusMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Divider()
 
             if isLoading {
-                ProgressView("Fetching catalog…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderLoadingState(message: "Fetching catalog…")
             } else if entries.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "books.vertical.circle")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("Browse OPDS or Calibre Catalogs")
-                        .font(.headline)
-                    Text("Requests occur only when you explicitly click Connect or Download.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderEmptyState(
+                    title: "Browse OPDS or Calibre Catalogs",
+                    systemImage: "books.vertical.circle",
+                    message: "Requests occur only when you explicitly click Connect or Import."
+                )
             } else {
                 List(entries, id: \.id) { entry in
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(entry.title).font(.headline)
+                    HStack(alignment: .top, spacing: MoonReaderSpacing.md) {
+                        VStack(alignment: .leading, spacing: MoonReaderSpacing.xxs) {
+                            Text(entry.title).font(MoonReaderTypography.cardTitle)
                             if let author = entry.author {
-                                Text(author).font(.caption).foregroundStyle(.secondary)
+                                Text(author)
+                                    .font(MoonReaderTypography.captionMeta)
+                                    .foregroundStyle(.secondary)
                             }
                             if let summary = entry.summary {
-                                Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                Text(summary)
+                                    .font(MoonReaderTypography.captionMeta)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
                             }
                         }
                         Spacer()
@@ -554,11 +532,12 @@ struct CatalogBrowserView: View {
                             .controlSize(.small)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, MoonReaderSpacing.xxs)
                 }
                 .listStyle(.inset)
 
                 if let nextPageURL {
+                    Divider()
                     HStack {
                         Spacer()
                         Button("Next Page") {
@@ -566,10 +545,10 @@ struct CatalogBrowserView: View {
                             loadCatalog()
                         }
                     }
+                    .padding(MoonReaderSpacing.md)
                 }
             }
         }
-        .padding()
         .navigationTitle(feedTitle.isEmpty ? "Online Catalogs" : feedTitle)
         .onAppear {
             if urlInput.isEmpty {
@@ -579,14 +558,7 @@ struct CatalogBrowserView: View {
         .onChange(of: serverKind) { newKind in
             urlInput = newKind == .opds ? settings.lastOpdsURL : settings.lastCalibreURL
         }
-        .alert("Catalog Error", isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("OK", role: .cancel) { errorMessage = nil }
-        } message: {
-            Text(errorMessage ?? "")
-        }
+        .moonReaderErrorAlert(title: "Catalog Error", message: $errorMessage)
     }
 
     private func loadCatalog() {

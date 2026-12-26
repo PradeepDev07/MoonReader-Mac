@@ -6,12 +6,16 @@ import WebKit
 struct DocumentReaderScreen: View {
     let book: BookRecord
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("moonreader.defaultReaderTheme") private var defaultThemeRaw = "Light"
+    @AppStorage("moonreader.defaultReaderLayout") private var defaultLayoutRaw = "Continuous"
+    @AppStorage("moonreader.defaultReaderFontSize") private var defaultFontScale = 100
 
     @State private var rendered: RenderedDocument?
     @State private var errorMessage: String?
     @State private var appearance = EPUBReaderAppearance()
     @State private var hasLoadedPreferences = false
     @State private var showSidebar = false
+    @State private var showSearchPopover = false
     @State private var showTypographyPopover = false
     @State private var showToolsPopover = false
 
@@ -32,7 +36,12 @@ struct DocumentReaderScreen: View {
                     HStack(spacing: 0) {
                         if showSidebar {
                             sidebar(rendered: rendered)
-                                .frame(minWidth: 210, idealWidth: 245, maxWidth: 290)
+                                .frame(
+                                    minWidth: MoonReaderMetrics.readerSidebarMinWidth,
+                                    idealWidth: MoonReaderMetrics.readerSidebarIdealWidth,
+                                    maxWidth: MoonReaderMetrics.readerSidebarMaxWidth
+                                )
+                                .background(MoonReaderColors.sidebarSurface)
                             Divider()
                         }
                         ReflowableHTMLWebView(
@@ -56,42 +65,34 @@ struct DocumentReaderScreen: View {
                         )
                     }
                     Divider()
-                    HStack {
-                        Text(rendered.title ?? book.title)
-                            .lineLimit(1)
-                        if let author = rendered.author ?? book.author {
-                            Text("· \(author)")
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        Text("\(Int((currentScrollFraction * 100).rounded()))% read")
-                            .monospacedDigit()
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(.bar)
+                    ReaderFooterBar(
+                        leadingText: [rendered.title ?? book.title, rendered.author ?? book.author]
+                            .compactMap { $0 }
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " · "),
+                        detailItems: [
+                            "\(Int((currentScrollFraction * 100).rounded()))% read",
+                            book.format.displayName
+                        ]
+                    )
                 }
             } else if let errorMessage {
-                VStack(spacing: 12) {
-                    Image(systemName: "doc.text")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("Could Not Open Document").font(.title2)
-                    Text(errorMessage)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderErrorState(
+                    title: "Could Not Open Document",
+                    message: errorMessage,
+                    systemImage: "doc.text",
+                    retryTitle: "Close",
+                    retryAction: { dismiss() }
+                )
             } else {
-                ProgressView("Rendering document…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderLoadingState(message: "Rendering document…")
             }
         }
         .navigationTitle(book.title)
-        .frame(minWidth: 840, minHeight: 540)
+        .frame(
+            minWidth: MoonReaderMetrics.readerSheetMinWidth,
+            minHeight: MoonReaderMetrics.readerSheetMinHeight
+        )
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Close") {
@@ -114,105 +115,63 @@ struct DocumentReaderScreen: View {
 
     @ViewBuilder
     private func controlsBar(rendered: RenderedDocument) -> some View {
-        HStack(spacing: 10) {
-            Button {
+        ReaderToolbarBar {
+            ToolbarIconButton(
+                title: "Toggle Contents",
+                systemImage: "sidebar.left",
+                isActive: showSidebar,
+                helpText: "Show or hide document sections"
+            ) {
                 showSidebar.toggle()
-            } label: {
-                Label("Contents", systemImage: "sidebar.left")
             }
-
-            Picker("Layout", selection: $appearance.layoutMode) {
+        } center: {
+            Picker("Layout Mode", selection: $appearance.layoutMode) {
                 ForEach(EPUBLayoutMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+                    Image(systemName: mode.symbol)
+                        .help(mode.rawValue)
+                        .accessibilityLabel(mode.rawValue)
+                        .tag(mode)
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 220)
-
-            HStack(spacing: 4) {
-                TextField("Find in document…", text: $searchQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 170)
-                    .onSubmit {
-                        activeSearchTarget = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                    }
-                Button("Find") {
-                    activeSearchTarget = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-                .disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-
-            Spacer()
-
-            Picker("Theme", selection: $appearance.theme) {
-                ForEach(EPUBReaderTheme.allCases) { theme in
-                    Text(theme.rawValue).tag(theme)
-                }
-            }
             .labelsHidden()
             .frame(width: 118)
-
-            Button {
-                appearance.fontScale = max(80, appearance.fontScale - 10)
-            } label: {
-                Image(systemName: "textformat.size.smaller")
+            .help("Reading layout: Scroll, Single Page, or Two-Page Spread")
+        } trailing: {
+            ToolbarIconButton(
+                title: "Find in Document",
+                systemImage: "magnifyingglass",
+                isActive: showSearchPopover,
+                helpText: "Find in document (⌘F)"
+            ) {
+                showSearchPopover.toggle()
             }
-            .keyboardShortcut("-", modifiers: [.command])
-            .disabled(appearance.fontScale <= 80)
-
-            Text("\(appearance.fontScale)%")
-                .font(.caption.monospacedDigit())
-                .frame(width: 40)
-
-            Button {
-                appearance.fontScale = min(200, appearance.fontScale + 10)
-            } label: {
-                Image(systemName: "textformat.size.larger")
-            }
-            .keyboardShortcut("=", modifiers: [.command])
-            .disabled(appearance.fontScale >= 200)
-
-            Button {
-                showTypographyPopover.toggle()
-            } label: {
-                Label("Typography", systemImage: "textformat")
-            }
-            .popover(isPresented: $showTypographyPopover, arrowEdge: .bottom) {
-                Form {
-                    Picker("Font", selection: $appearance.fontFamily) {
-                        ForEach(EPUBFontFamily.allCases) { family in
-                            Text(family.rawValue).tag(family)
+            .keyboardShortcut("f", modifiers: [.command])
+            .popover(isPresented: $showSearchPopover, arrowEdge: .bottom) {
+                HStack(spacing: MoonReaderSpacing.sm) {
+                    TextField("Find in document…", text: $searchQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 210)
+                        .onSubmit {
+                            activeSearchTarget = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                         }
+                    Button("Find") {
+                        activeSearchTarget = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                     }
-                    if !appearance.layoutMode.isPaged {
-                        Picker("Page Width", selection: $appearance.pageWidth) {
-                            ForEach(EPUBPageWidth.allCases) { width in
-                                Text(width.rawValue).tag(width)
-                            }
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("Line Spacing")
-                            Spacer()
-                            Text(String(format: "%.2f", appearance.lineSpacing))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: $appearance.lineSpacing, in: 1.2...2.2, step: 0.05)
-                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .formStyle(.grouped)
-                .frame(width: 280)
-                .padding(8)
+                .padding(MoonReaderSpacing.md)
             }
 
-            Button {
+            ToolbarIconButton(
+                title: "Reading Tools",
+                systemImage: "speaker.wave.2",
+                isActive: showToolsPopover,
+                helpText: "Read aloud, offline dictionary, and translation"
+            ) {
                 showToolsPopover.toggle()
-            } label: {
-                Label("Tools", systemImage: "speaker.wave.2")
             }
-            .help("Read aloud, offline dictionary, and translation")
             .popover(isPresented: $showToolsPopover, arrowEdge: .bottom) {
                 ReadingToolsPopover(
                     fetchVisibleText: { completion in
@@ -229,31 +188,63 @@ struct DocumentReaderScreen: View {
                     }
                 )
             }
+
+            ToolbarPillButton(
+                "Aa",
+                isActive: showTypographyPopover,
+                helpText: "Theme, font, text size, and spacing"
+            ) {
+                showTypographyPopover.toggle()
+            }
+            .popover(isPresented: $showTypographyPopover, arrowEdge: .bottom) {
+                ReaderAppearancePopover(appearance: $appearance, showPublisherToggle: false)
+            }
+
+            Menu {
+                Button("Smaller Text (⌘-)") {
+                    appearance.fontScale = max(80, appearance.fontScale - 10)
+                }
+                .keyboardShortcut("-", modifiers: [.command])
+                .disabled(appearance.fontScale <= 80)
+
+                Button("Larger Text (⌘=)") {
+                    appearance.fontScale = min(200, appearance.fontScale + 10)
+                }
+                .keyboardShortcut("=", modifiers: [.command])
+                .disabled(appearance.fontScale >= 200)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(minWidth: MoonReaderMetrics.controlMinHitSize, minHeight: MoonReaderMetrics.controlMinHitSize)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("More options")
+            .accessibilityLabel("More options")
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
     }
 
     private func sidebar(rendered: RenderedDocument) -> some View {
         Group {
             if rendered.sections.isEmpty {
-                Text("No sections detected in this document.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderEmptyState(
+                    title: "No Sections",
+                    systemImage: "list.bullet",
+                    message: "No headings or sections detected in this document."
+                )
             } else {
                 List(Array(rendered.sections.enumerated()), id: \.offset) { _, section in
                     Button {
                         restoreAnchorID = String(section.href.dropFirst())
                     } label: {
                         Text(section.title)
+                            .font(.subheadline)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
+                .listStyle(.sidebar)
             }
         }
     }
@@ -261,6 +252,12 @@ struct DocumentReaderScreen: View {
     private func loadDocument() {
         if let prefs = try? getBookPreferences(bookId: book.id) {
             appearance = EPUBReaderAppearance(corePreferences: prefs)
+        } else {
+            appearance = EPUBReaderAppearance(
+                defaultThemeRaw: defaultThemeRaw,
+                defaultLayoutRaw: defaultLayoutRaw,
+                defaultFontScale: defaultFontScale
+            )
         }
         hasLoadedPreferences = true
 

@@ -262,7 +262,7 @@ struct ReadingToolsPopover: View {
                 translateTab
             }
         }
-        .padding(12)
+        .padding(MoonReaderSpacing.md)
         .frame(width: 340)
         .onAppear {
             fetchSelection { selected in
@@ -384,10 +384,10 @@ struct ReadingToolsPopover: View {
                 Text(translatedOutput)
                     .font(.body)
                     .textSelection(.enabled)
-                    .padding(6)
+                    .padding(MoonReaderSpacing.sm)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.quaternary.opacity(0.4))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .background(MoonReaderColors.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerSmall))
             }
         }
     }

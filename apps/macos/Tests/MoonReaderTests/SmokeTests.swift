@@ -160,4 +160,29 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(session.book.title, "Sample Novel")
         XCTAssertEqual(session.book.format, .epub)
     }
+
+    func testDesignSystemTokensAndPublisherFormattingToggle() {
+        XCTAssertNil(AppAppearancePreference.system.preferredColorScheme)
+        XCTAssertEqual(AppAppearancePreference.light.preferredColorScheme, .light)
+        XCTAssertEqual(AppAppearancePreference.dark.preferredColorScheme, .dark)
+
+        for category in SettingsCategory.allCases {
+            XCTAssertFalse(category.rawValue.isEmpty)
+            XCTAssertFalse(category.symbol.isEmpty)
+        }
+
+        var appearance = EPUBReaderAppearance(
+            defaultThemeRaw: "Sepia",
+            defaultLayoutRaw: "Two-Page",
+            defaultFontScale: 130
+        )
+        XCTAssertEqual(appearance.theme, .sepia)
+        XCTAssertEqual(appearance.layoutMode, .twoPage)
+        XCTAssertEqual(appearance.fontScale, 130)
+
+        appearance.fontFamily = .mono
+        appearance.usePublisherFormatting = true
+        XCTAssertFalse(appearance.css.contains("font-family: 'SF Mono'"))
+        XCTAssertTrue(appearance.css.contains("#f4ecd8"))
+    }
 }

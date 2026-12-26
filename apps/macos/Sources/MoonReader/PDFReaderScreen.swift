@@ -95,7 +95,12 @@ struct PDFReaderScreen: View {
                     HStack(spacing: 0) {
                         if showSidebar {
                             sidebar(document: document)
-                                .frame(minWidth: 220, idealWidth: 260, maxWidth: 320)
+                                .frame(
+                                    minWidth: MoonReaderMetrics.readerSidebarMinWidth,
+                                    idealWidth: MoonReaderMetrics.readerSidebarIdealWidth,
+                                    maxWidth: MoonReaderMetrics.readerSidebarMaxWidth
+                                )
+                                .background(MoonReaderColors.sidebarSurface)
                             Divider()
                         }
                         PDFKitContainerView(
@@ -117,24 +122,22 @@ struct PDFReaderScreen: View {
                     statusBar
                 }
             } else if let errorMessage {
-                VStack(spacing: 12) {
-                    Image(systemName: "doc.richtext")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("Could Not Open PDF").font(.title2)
-                    Text(errorMessage)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderErrorState(
+                    title: "Could Not Open PDF",
+                    message: errorMessage,
+                    systemImage: "doc.richtext",
+                    retryTitle: "Close",
+                    retryAction: { dismiss() }
+                )
             } else {
-                ProgressView("Opening PDF…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderLoadingState(message: "Opening PDF…")
             }
         }
         .navigationTitle(book.title)
-        .frame(minWidth: 880, minHeight: 580)
+        .frame(
+            minWidth: MoonReaderMetrics.readerSheetMinWidth,
+            minHeight: MoonReaderMetrics.readerSheetMinHeight
+        )
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Close") {
@@ -156,116 +159,149 @@ struct PDFReaderScreen: View {
 
     @ViewBuilder
     private func toolbarControls(document: PDFDocument) -> some View {
-        HStack(spacing: 10) {
-            Button {
+        ReaderToolbarBar {
+            ToolbarIconButton(
+                title: "Toggle Sidebar",
+                systemImage: "sidebar.left",
+                isActive: showSidebar,
+                helpText: "Show or hide pages, outline, search, and notes"
+            ) {
                 showSidebar.toggle()
-            } label: {
-                Label("Sidebar", systemImage: "sidebar.left")
             }
-            .help("Toggle PDF sidebar")
 
-            Button {
+            Divider()
+                .frame(height: 16)
+                .padding(.horizontal, MoonReaderSpacing.xxs)
+
+            ToolbarIconButton(
+                title: "Previous Page",
+                systemImage: "chevron.left",
+                isDisabled: currentPageIndex <= 0,
+                helpText: "Previous page (←)"
+            ) {
                 bridge.pdfView?.goToPreviousPage(nil)
-            } label: {
-                Label("Previous", systemImage: "chevron.left")
             }
             .keyboardShortcut(.leftArrow, modifiers: [])
-            .disabled(currentPageIndex <= 0)
 
-            Text("Page \(currentPageIndex + 1) / \(max(1, pageCount))")
-                .font(.caption.monospacedDigit())
+            Text("\(currentPageIndex + 1) / \(max(1, pageCount))")
+                .font(MoonReaderTypography.numericCaption)
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, MoonReaderSpacing.xxs)
+                .fixedSize()
 
-            Button {
+            ToolbarIconButton(
+                title: "Next Page",
+                systemImage: "chevron.right",
+                isDisabled: currentPageIndex >= pageCount - 1,
+                helpText: "Next page (→)"
+            ) {
                 bridge.pdfView?.goToNextPage(nil)
-            } label: {
-                Label("Next", systemImage: "chevron.right")
             }
             .keyboardShortcut(.rightArrow, modifiers: [])
-            .disabled(currentPageIndex >= pageCount - 1)
-
-            Picker("Layout", selection: $displayLayout) {
-                ForEach(PDFReaderDisplayLayout.allCases) { layout in
-                    Text(layout.rawValue).tag(layout)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 135)
-
-            Divider().frame(height: 16)
-
-            Button {
+        } center: {
+            ToolbarIconButton(
+                title: "Highlight",
+                systemImage: "highlighter",
+                helpText: "Highlight selected text"
+            ) {
                 annotateCurrentSelection(kind: .highlight)
-            } label: {
-                Label("Highlight", systemImage: "highlighter")
             }
-            .help("Highlight selected text")
 
-            Button {
+            ToolbarIconButton(
+                title: "Underline",
+                systemImage: "underline",
+                helpText: "Underline selected text"
+            ) {
                 annotateCurrentSelection(kind: .underline)
-            } label: {
-                Label("Underline", systemImage: "underline")
             }
-            .help("Underline selected text")
 
-            Button {
+            ToolbarIconButton(
+                title: "Add Note",
+                systemImage: "note.text.badge.plus",
+                helpText: "Add note to selection or current page"
+            ) {
                 annotateCurrentSelection(kind: .note)
-            } label: {
-                Label("Note", systemImage: "note.text.badge.plus")
             }
-            .help("Add note to selection or current page")
 
-            Toggle(isOn: $isInkMode) {
-                Label("Draw", systemImage: "pencil.tip")
+            ToolbarIconButton(
+                title: "Draw Ink",
+                systemImage: "pencil.tip",
+                isActive: isInkMode,
+                helpText: "Toggle freehand ink markup"
+            ) {
+                isInkMode.toggle()
             }
-            .toggleStyle(.button)
-            .help("Toggle freehand ink markup")
 
-            Picker("Color", selection: $selectedColorHex) {
+            Menu {
                 ForEach(paletteColors, id: \.hex) { entry in
-                    Text(entry.name).tag(entry.hex)
+                    Button {
+                        selectedColorHex = entry.hex
+                    } label: {
+                        HStack {
+                            Text(entry.name)
+                            if selectedColorHex == entry.hex {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
                 }
+            } label: {
+                Circle()
+                    .fill(Color(nsColor: NSColor(moonHex: selectedColorHex)))
+                    .frame(width: 14, height: 14)
+                    .overlay(Circle().stroke(MoonReaderColors.hairlineBorder, lineWidth: 1))
+                    .frame(minWidth: MoonReaderMetrics.controlMinHitSize, minHeight: MoonReaderMetrics.controlMinHitSize)
             }
-            .labelsHidden()
-            .frame(width: 86)
-
-            Spacer()
-
-            Button {
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Annotation ink & highlight color")
+            .accessibilityLabel("Annotation color")
+        } trailing: {
+            ToolbarIconButton(
+                title: "Search PDF",
+                systemImage: "magnifyingglass",
+                isActive: showSidebar && sidebarTab == .search,
+                helpText: "Search PDF text (⌘F)"
+            ) {
                 sidebarTab = .search
                 showSidebar = true
-            } label: {
-                Label("Search", systemImage: "magnifyingglass")
             }
             .keyboardShortcut("f", modifiers: [.command])
 
-            Button {
+            ToolbarIconButton(
+                title: "Zoom Out",
+                systemImage: "minus.magnifyingglass",
+                helpText: "Zoom out (⌘-)"
+            ) {
                 bridge.pdfView?.zoomOut(nil)
-            } label: {
-                Image(systemName: "minus.magnifyingglass")
             }
             .keyboardShortcut("-", modifiers: [.command])
 
-            Button {
+            ToolbarIconButton(
+                title: "Zoom to Fit",
+                systemImage: "arrow.up.left.and.arrow.down.right",
+                helpText: "Fit page to window"
+            ) {
                 bridge.pdfView?.autoScales = true
-            } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
             }
-            .help("Zoom to fit")
 
-            Button {
+            ToolbarIconButton(
+                title: "Zoom In",
+                systemImage: "plus.magnifyingglass",
+                helpText: "Zoom in (⌘=)"
+            ) {
                 bridge.pdfView?.zoomIn(nil)
-            } label: {
-                Image(systemName: "plus.magnifyingglass")
             }
             .keyboardShortcut("=", modifiers: [.command])
 
-            Button {
+            ToolbarIconButton(
+                title: "Reading Tools",
+                systemImage: "speaker.wave.2",
+                isActive: showToolsPopover,
+                helpText: "Read aloud, offline dictionary, and translation"
+            ) {
                 showToolsPopover.toggle()
-            } label: {
-                Label("Tools", systemImage: "speaker.wave.2")
             }
-            .help("Read aloud, offline dictionary, and translation")
             .popover(isPresented: $showToolsPopover, arrowEdge: .bottom) {
                 ReadingToolsPopover(
                     fetchVisibleText: { completion in
@@ -276,10 +312,35 @@ struct PDFReaderScreen: View {
                     }
                 )
             }
+
+            Menu {
+                Picker("Display Mode", selection: $displayLayout) {
+                    ForEach(PDFReaderDisplayLayout.allCases) { layout in
+                        Text(layout.rawValue).tag(layout)
+                    }
+                }
+                Divider()
+                Menu("Export Annotations") {
+                    Button("Markdown (.md)…") {
+                        exportAnnotations(format: .markdown)
+                    }
+                    Button("JSON (.json)…") {
+                        exportAnnotations(format: .json)
+                    }
+                    Button("Annotated PDF Copy…") {
+                        exportAnnotatedPdfCopy(document: document)
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(minWidth: MoonReaderMetrics.controlMinHitSize, minHeight: MoonReaderMetrics.controlMinHitSize)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Display layout and export options")
+            .accessibilityLabel("More PDF options")
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
     }
 
     @ViewBuilder
@@ -446,52 +507,35 @@ struct PDFReaderScreen: View {
     }
 
     private var noteEditorSheet: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Annotation Note")
-                    .font(.headline)
-                TextEditor(text: $editingNoteText)
-                    .font(.body)
-                    .frame(minHeight: 120)
-                    .border(Color.secondary.opacity(0.25))
+        MoonReaderSheetContainer(
+            title: "Annotation Note",
+            minWidth: 380,
+            minHeight: 240
+        ) {
+            TextEditor(text: $editingNoteText)
+                .font(.body)
+                .padding(MoonReaderSpacing.sm)
+        } footer: {
+            Button("Cancel", role: .cancel) {
+                isNoteSheetPresented = false
             }
-            .padding()
-            .frame(minWidth: 360, minHeight: 220)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { isNoteSheetPresented = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        saveEditedNote()
-                    }
-                }
+            Spacer()
+            Button("Save") {
+                saveEditedNote()
             }
+            .buttonStyle(.borderedProminent)
         }
     }
 
     private var statusBar: some View {
         let progress = pageCount > 1 ? Double(currentPageIndex) / Double(pageCount - 1) : 1.0
-        return HStack {
-            Text(book.title)
-                .lineLimit(1)
-            Spacer()
-            if isInkMode {
-                Text("Ink Markup Active")
-                    .foregroundStyle(.orange)
-                Text("·")
-            }
-            Text("\(Int((progress * 100).rounded()))% complete")
-                .monospacedDigit()
-            Text("·")
-            Text("Page \(currentPageIndex + 1) of \(max(1, pageCount))")
-                .monospacedDigit()
+        var details: [String] = []
+        if isInkMode {
+            details.append("Ink Markup Active")
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .background(.bar)
+        details.append("\(Int((progress * 100).rounded()))% complete")
+        details.append("Page \(currentPageIndex + 1) of \(max(1, pageCount))")
+        return ReaderFooterBar(leadingText: book.title, detailItems: details)
     }
 
     private func loadDocument() {

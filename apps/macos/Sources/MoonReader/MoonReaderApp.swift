@@ -5,7 +5,10 @@ struct MoonReaderApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .frame(minWidth: 900, minHeight: 600)
+                .frame(
+                    minWidth: MoonReaderMetrics.mainWindowMinWidth,
+                    minHeight: MoonReaderMetrics.mainWindowMinHeight
+                )
         }
         .commands {
             SidebarCommands()

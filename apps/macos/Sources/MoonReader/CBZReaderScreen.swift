@@ -19,6 +19,20 @@ enum CBZSpreadHelper {
     }
 }
 
+private enum CBZFitMode: String, CaseIterable, Identifiable {
+    case fitWindow = "Fit Window"
+    case fitWidth = "Fit Width"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .fitWindow: "arrow.up.left.and.arrow.down.right"
+        case .fitWidth: "arrow.left.and.right"
+        }
+    }
+}
+
 struct CBZReaderScreen: View {
     let book: BookRecord
     @Environment(\.dismiss) private var dismiss
@@ -26,6 +40,7 @@ struct CBZReaderScreen: View {
     @State private var contents: CbzContents?
     @State private var currentIndex = 0
     @State private var twoPageMode = false
+    @State private var fitMode: CBZFitMode = .fitWindow
     @State private var leftImage: NSImage?
     @State private var rightImage: NSImage?
     @State private var errorMessage: String?
@@ -37,56 +52,33 @@ struct CBZReaderScreen: View {
                 VStack(spacing: 0) {
                     controls(contents: contents)
                     Divider()
-                    GeometryReader { _ in
-                        HStack(spacing: 8) {
-                            if let leftImage {
-                                Image(nsImage: leftImage)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
-                            if twoPageMode, let rightImage {
-                                Image(nsImage: rightImage)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color.black.opacity(0.9))
-                    }
+                    pageCanvas
                     Divider()
-                    HStack {
-                        Text(contents.title)
-                        Spacer()
-                        Text("Page \(currentIndex + 1) of \(contents.pages.count)")
-                            .monospacedDigit()
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(.bar)
+                    ReaderFooterBar(
+                        leadingText: contents.title,
+                        detailItems: [
+                            "\(progressPercent(contents: contents))% complete",
+                            "Page \(currentIndex + 1) of \(contents.pages.count)"
+                        ]
+                    )
                 }
             } else if let errorMessage {
-                VStack(spacing: 12) {
-                    Image(systemName: "photo.on.rectangle.angled")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("Could Not Open CBZ").font(.title2)
-                    Text(errorMessage)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderErrorState(
+                    title: "Could Not Open CBZ",
+                    message: errorMessage,
+                    systemImage: "photo.on.rectangle.angled",
+                    retryTitle: "Close",
+                    retryAction: { dismiss() }
+                )
             } else {
-                ProgressView("Loading comic…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderLoadingState(message: "Loading comic…")
             }
         }
         .navigationTitle(book.title)
-        .frame(minWidth: 820, minHeight: 560)
+        .frame(
+            minWidth: MoonReaderMetrics.readerSheetMinWidth,
+            minHeight: MoonReaderMetrics.readerSheetMinHeight
+        )
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Close") {
@@ -103,49 +95,125 @@ struct CBZReaderScreen: View {
         .onDisappear(perform: finishSession)
     }
 
+    @ViewBuilder
+    private var pageCanvas: some View {
+        if fitMode == .fitWidth {
+            ScrollView {
+                HStack(alignment: .top, spacing: MoonReaderSpacing.sm) {
+                    if let leftImage {
+                        Image(nsImage: leftImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity)
+                    }
+                    if twoPageMode, let rightImage {
+                        Image(nsImage: rightImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(MoonReaderSpacing.md)
+                .frame(maxWidth: .infinity)
+            }
+            .background(MoonReaderColors.comicStage)
+        } else {
+            GeometryReader { _ in
+                HStack(spacing: MoonReaderSpacing.sm) {
+                    if let leftImage {
+                        Image(nsImage: leftImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    if twoPageMode, let rightImage {
+                        Image(nsImage: rightImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .padding(MoonReaderSpacing.md)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(MoonReaderColors.comicStage)
+            }
+        }
+    }
+
     private func controls(contents: CbzContents) -> some View {
-        HStack(spacing: 12) {
-            Button {
+        ReaderToolbarBar {
+            ToolbarIconButton(
+                title: "Previous Page",
+                systemImage: "chevron.left",
+                isDisabled: currentIndex == 0,
+                helpText: "Previous page (←)"
+            ) {
                 goToPage(CBZSpreadHelper.step(
                     from: currentIndex,
                     delta: -1,
                     twoPageMode: twoPageMode,
                     totalPages: contents.pages.count
                 ))
-            } label: {
-                Label("Previous", systemImage: "chevron.left")
             }
             .keyboardShortcut(.leftArrow, modifiers: [])
-            .disabled(currentIndex == 0)
 
-            Text("Page \(currentIndex + 1) / \(contents.pages.count)")
-                .font(.caption.monospacedDigit())
+            Text("\(currentIndex + 1) / \(contents.pages.count)")
+                .font(MoonReaderTypography.numericCaption)
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, MoonReaderSpacing.xs)
+                .fixedSize()
 
-            Button {
+            ToolbarIconButton(
+                title: "Next Page",
+                systemImage: "chevron.right",
+                isDisabled: currentIndex >= contents.pages.count - 1,
+                helpText: "Next page (→)"
+            ) {
                 goToPage(CBZSpreadHelper.step(
                     from: currentIndex,
                     delta: 1,
                     twoPageMode: twoPageMode,
                     totalPages: contents.pages.count
                 ))
-            } label: {
-                Label("Next", systemImage: "chevron.right")
             }
             .keyboardShortcut(.rightArrow, modifiers: [])
-            .disabled(currentIndex >= contents.pages.count - 1)
-
-            Spacer()
-
-            Toggle("Two-Page Spread", isOn: $twoPageMode)
-                .toggleStyle(.switch)
-                .onChange(of: twoPageMode) { _ in
-                    loadVisiblePages()
+        } center: {
+            Picker("Spread", selection: $twoPageMode) {
+                Image(systemName: "doc.plaintext")
+                    .help("Single Page")
+                    .accessibilityLabel("Single Page")
+                    .tag(false)
+                Image(systemName: "book.pages")
+                    .help("Two-Page Spread")
+                    .accessibilityLabel("Two-Page Spread")
+                    .tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 82)
+            .onChange(of: twoPageMode) { _ in
+                loadVisiblePages()
+            }
+        } trailing: {
+            Picker("Fit Mode", selection: $fitMode) {
+                ForEach(CBZFitMode.allCases) { mode in
+                    Image(systemName: mode.symbol)
+                        .help(mode.rawValue)
+                        .accessibilityLabel(mode.rawValue)
+                        .tag(mode)
                 }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 82)
+            .help("Fit Window or Fit Width")
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+    }
+
+    private func progressPercent(contents: CbzContents) -> Int {
+        guard contents.pages.count > 1 else { return 100 }
+        let frac = Double(currentIndex) / Double(contents.pages.count - 1)
+        return Int((frac * 100).rounded())
     }
 
     private func loadArchive() {

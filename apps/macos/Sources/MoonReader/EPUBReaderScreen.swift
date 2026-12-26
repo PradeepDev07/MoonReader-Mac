@@ -3,307 +3,6 @@ import MoonReaderCore
 import SwiftUI
 import WebKit
 
-enum EPUBReaderTheme: String, CaseIterable, Identifiable {
-    case light = "Light"
-    case sepia = "Sepia"
-    case dark = "Dark"
-    case highContrast = "High Contrast"
-
-    var id: String { rawValue }
-
-    var colors: (background: String, foreground: String, link: String) {
-        switch self {
-        case .light:
-            return ("#ffffff", "#242424", "#245ea8")
-        case .sepia:
-            return ("#f4ecd8", "#433422", "#805b32")
-        case .dark:
-            return ("#1c1c1e", "#e7e2d8", "#d5ad75")
-        case .highContrast:
-            return ("#000000", "#ffffff", "#7cc4ff")
-        }
-    }
-
-    var nsBackgroundColor: NSColor {
-        switch self {
-        case .light:
-            return .white
-        case .sepia:
-            return NSColor(calibratedRed: 0.957, green: 0.925, blue: 0.847, alpha: 1)
-        case .dark:
-            return NSColor(calibratedWhite: 0.11, alpha: 1)
-        case .highContrast:
-            return .black
-        }
-    }
-}
-
-enum EPUBFontFamily: String, CaseIterable, Identifiable {
-    case publisher = "Publisher"
-    case serif = "Serif"
-    case sans = "Sans"
-    case mono = "Mono"
-
-    var id: String { rawValue }
-
-    var cssFontFamily: String? {
-        switch self {
-        case .publisher:
-            return nil
-        case .serif:
-            return "'New York', 'Iowan Old Style', Georgia, serif"
-        case .sans:
-            return "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif"
-        case .mono:
-            return "'SF Mono', Menlo, monospace"
-        }
-    }
-}
-
-enum EPUBPageWidth: String, CaseIterable, Identifiable {
-    case narrow = "Narrow"
-    case standard = "Standard"
-    case wide = "Wide"
-
-    var id: String { rawValue }
-
-    var maxWidthCSS: String {
-        switch self {
-        case .narrow: return "36rem"
-        case .standard: return "46rem"
-        case .wide: return "62rem"
-        }
-    }
-}
-
-enum EPUBLayoutMode: String, CaseIterable, Identifiable {
-    case continuous = "Scroll"
-    case paginated = "Single Page"
-    case twoPage = "Two-Page"
-
-    var id: String { rawValue }
-
-    var coreMode: ReaderLayoutMode {
-        switch self {
-        case .continuous: return .continuous
-        case .paginated: return .paginated
-        case .twoPage: return .twoPage
-        }
-    }
-
-    init(coreMode: ReaderLayoutMode) {
-        switch coreMode {
-        case .continuous: self = .continuous
-        case .paginated: self = .paginated
-        case .twoPage: self = .twoPage
-        }
-    }
-
-    var isPaged: Bool {
-        self != .continuous
-    }
-}
-
-struct EPUBReaderAppearance: Equatable {
-    var theme: EPUBReaderTheme = .light
-    var fontFamily: EPUBFontFamily = .publisher
-    var fontScale: Int = 100
-    var lineSpacing: Double = 1.65
-    var pageWidth: EPUBPageWidth = .standard
-    var layoutMode: EPUBLayoutMode = .continuous
-
-    init() {}
-
-    init(corePreferences: BookPreferences) {
-        self.theme = EPUBReaderTheme(rawValue: corePreferences.theme) ?? .light
-        self.fontFamily = EPUBFontFamily(rawValue: corePreferences.fontFamily) ?? .publisher
-        self.fontScale = Int(corePreferences.fontScale)
-        self.lineSpacing = corePreferences.lineSpacing
-        self.pageWidth = EPUBPageWidth(rawValue: corePreferences.pageWidth) ?? .standard
-        self.layoutMode = EPUBLayoutMode(coreMode: corePreferences.layoutMode)
-    }
-
-    func toCorePreferences(bookId: String) -> BookPreferences {
-        BookPreferences(
-            bookId: bookId,
-            theme: theme.rawValue,
-            fontFamily: fontFamily.rawValue,
-            fontScale: UInt32(max(80, min(200, fontScale))),
-            lineSpacing: lineSpacing,
-            pageWidth: pageWidth.rawValue,
-            layoutMode: layoutMode.coreMode,
-            updatedAt: 0
-        )
-    }
-
-    var css: String {
-        let colors = theme.colors
-        let fontRule = fontFamily.cssFontFamily.map { "font-family: \($0) !important;" } ?? ""
-        let lineHeight = String(format: "%.2f", lineSpacing)
-
-        let layoutCSS: String
-        switch layoutMode {
-        case .continuous:
-            layoutCSS = """
-            html, body {
-                height: auto !important;
-                overflow-x: hidden !important;
-                overflow-y: auto !important;
-            }
-            body {
-                max-width: \(pageWidth.maxWidthCSS) !important;
-                margin: 0 auto !important;
-                padding: 1.5rem max(1.25rem, 4vw) !important;
-                box-sizing: border-box !important;
-                column-count: auto !important;
-                column-width: auto !important;
-            }
-            """
-        case .paginated:
-            layoutCSS = """
-            html {
-                height: 100vh !important;
-                overflow: hidden !important;
-            }
-            body {
-                height: calc(100vh - 3rem) !important;
-                margin: 0 !important;
-                padding: 1.5rem 2.5rem !important;
-                box-sizing: border-box !important;
-                column-width: calc(100vw - 5rem) !important;
-                column-gap: 5rem !important;
-                column-fill: auto !important;
-                max-width: none !important;
-            }
-            """
-        case .twoPage:
-            layoutCSS = """
-            html {
-                height: 100vh !important;
-                overflow: hidden !important;
-            }
-            body {
-                height: calc(100vh - 3rem) !important;
-                margin: 0 !important;
-                padding: 1.5rem 2.5rem !important;
-                box-sizing: border-box !important;
-                column-width: calc((100vw - 7.5rem) / 2) !important;
-                column-gap: 2.5rem !important;
-                column-fill: auto !important;
-                max-width: none !important;
-            }
-            """
-        }
-
-        return """
-        html, body {
-            background: \(colors.background) !important;
-            color: \(colors.foreground) !important;
-            font-size: \(fontScale)% !important;
-            line-height: \(lineHeight) !important;
-            \(fontRule)
-        }
-        \(layoutCSS)
-        p, li, blockquote, div, span {
-            line-height: \(lineHeight) !important;
-            \(fontRule)
-        }
-        h1, h2, h3, img, figure { break-inside: avoid !important; }
-        a { color: \(colors.link) !important; }
-        img, svg { max-width: 100% !important; max-height: 85vh !important; height: auto !important; }
-        """
-    }
-
-    var styleInjectionScript: String {
-        let encodedCSS = Self.javascriptStringLiteral(css)
-        let pagedLiteral = layoutMode.isPaged ? "true" : "false"
-        return """
-        (() => {
-            const styleId = 'moonreader-reader-style';
-            let style = document.getElementById(styleId);
-            if (!style) {
-                style = document.createElement('style');
-                style.id = styleId;
-                (document.head || document.documentElement).appendChild(style);
-            }
-            style.textContent = \(encodedCSS);
-            window.__moonreaderIsPaged = \(pagedLiteral);
-            if (window.__moonreaderReportState) {
-                setTimeout(window.__moonreaderReportState, 60);
-            }
-        })();
-        """
-    }
-
-    static func javascriptStringLiteral(_ value: String) -> String {
-        guard
-            let data = try? JSONEncoder().encode(value),
-            let encoded = String(data: data, encoding: .utf8)
-        else {
-            return "\"\""
-        }
-        return encoded
-    }
-}
-
-struct EPUBLocationSnapshot: Equatable {
-    var anchor: String
-    var quote: String
-    var scrollFraction: Double
-    var pageIndex: Int = 0
-    var pageCount: Int = 1
-}
-
-struct EPUBLocationRestoreTarget: Equatable {
-    let id: UUID
-    let anchor: String
-    let quote: String
-    let scrollFraction: Double
-    let searchQuery: String?
-    let searchOccurrence: Int
-    let startAtLastPage: Bool
-
-    static func position(
-        anchor: String,
-        quote: String,
-        scrollFraction: Double
-    ) -> EPUBLocationRestoreTarget {
-        EPUBLocationRestoreTarget(
-            id: UUID(),
-            anchor: anchor,
-            quote: quote,
-            scrollFraction: scrollFraction,
-            searchQuery: nil,
-            searchOccurrence: 0,
-            startAtLastPage: false
-        )
-    }
-
-    static func searchHit(query: String, occurrence: Int) -> EPUBLocationRestoreTarget {
-        EPUBLocationRestoreTarget(
-            id: UUID(),
-            anchor: "",
-            quote: "",
-            scrollFraction: 0,
-            searchQuery: query,
-            searchOccurrence: occurrence,
-            startAtLastPage: false
-        )
-    }
-
-    static func chapterEnd() -> EPUBLocationRestoreTarget {
-        EPUBLocationRestoreTarget(
-            id: UUID(),
-            anchor: "",
-            quote: "",
-            scrollFraction: 1.0,
-            searchQuery: nil,
-            searchOccurrence: 0,
-            startAtLastPage: true
-        )
-    }
-}
-
 private enum ReaderSidebarTab: String, CaseIterable, Identifiable {
     case contents = "Contents"
     case bookmarks = "Bookmarks"
@@ -319,6 +18,10 @@ private final class WebViewControllerBridge: ObservableObject {
 struct EPUBReaderScreen: View {
     let book: BookRecord
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("moonreader.defaultReaderTheme") private var defaultThemeRaw = "Light"
+    @AppStorage("moonreader.defaultReaderLayout") private var defaultLayoutRaw = "Continuous"
+    @AppStorage("moonreader.defaultReaderFontSize") private var defaultFontScale = 100
+
     @State private var contents: EpubContents?
     @State private var selectedHref: String?
     @State private var errorMessage: String?
@@ -370,7 +73,12 @@ struct EPUBReaderScreen: View {
                     HStack(spacing: 0) {
                         if showSidebar {
                             sidebarPanel(contents: contents)
-                                .frame(minWidth: 220, idealWidth: 260, maxWidth: 310)
+                                .frame(
+                                    minWidth: MoonReaderMetrics.readerSidebarMinWidth,
+                                    idealWidth: MoonReaderMetrics.readerSidebarIdealWidth,
+                                    maxWidth: MoonReaderMetrics.readerSidebarMaxWidth
+                                )
+                                .background(MoonReaderColors.sidebarSurface)
                             Divider()
                         }
                         EPUBWebView(
@@ -392,24 +100,22 @@ struct EPUBReaderScreen: View {
                     readerStatusBar(contents: contents)
                 }
             } else if let errorMessage {
-                VStack(spacing: 12) {
-                    Image(systemName: "book.closed")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("Could Not Open EPUB").font(.title2)
-                    Text(errorMessage)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderErrorState(
+                    title: "Could Not Open EPUB",
+                    message: errorMessage,
+                    systemImage: "book.closed",
+                    retryTitle: "Close",
+                    retryAction: { dismiss() }
+                )
             } else {
-                ProgressView("Opening book…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderLoadingState(message: "Opening book…")
             }
         }
         .navigationTitle(book.title)
-        .frame(minWidth: 860, minHeight: 560)
+        .frame(
+            minWidth: MoonReaderMetrics.readerSheetMinWidth,
+            minHeight: MoonReaderMetrics.readerSheetMinHeight
+        )
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Close") {
@@ -431,26 +137,13 @@ struct EPUBReaderScreen: View {
     }
 
     private func readerStatusBar(contents: EpubContents) -> some View {
-        HStack {
-            Text(currentChapterTitle)
-                .lineLimit(1)
-            Spacer()
-            if appearance.layoutMode.isPaged {
-                Text("Page \(currentLocation.pageIndex + 1) of \(max(1, currentLocation.pageCount))")
-                    .monospacedDigit()
-                Text("·")
-            }
-            Text("\(Int((overallProgressFraction * 100).rounded()))% complete")
-                .monospacedDigit()
-            Text("·")
-            Text("Chapter \(currentChapterIndex + 1)/\(contents.readingOrder.count)")
-                .monospacedDigit()
+        var details: [String] = []
+        if appearance.layoutMode.isPaged {
+            details.append("Page \(currentLocation.pageIndex + 1) of \(max(1, currentLocation.pageCount))")
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .background(.bar)
+        details.append("\(Int((overallProgressFraction * 100).rounded()))% complete")
+        details.append("Chapter \(currentChapterIndex + 1)/\(contents.readingOrder.count)")
+        return ReaderFooterBar(leadingText: currentChapterTitle, detailItems: details)
     }
 
     @ViewBuilder
@@ -462,27 +155,37 @@ struct EPUBReaderScreen: View {
                 }
             }
             .pickerStyle(.segmented)
-            .padding(10)
+            .padding(MoonReaderSpacing.sm)
             Divider()
 
             switch sidebarTab {
             case .contents:
                 if contents.navigation.isEmpty {
-                    Text("No table of contents entries.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    MoonReaderEmptyState(
+                        title: "No Table of Contents",
+                        systemImage: "list.bullet",
+                        message: "This book has \(contents.readingOrder.count) readable chapters."
+                    )
                 } else {
                     List(Array(contents.navigation.enumerated()), id: \.offset) { _, item in
                         Button {
                             navigateToChapter(item.href, target: nil)
                         } label: {
-                            Text(item.title)
-                                .fontWeight(item.href == selectedHref ? .semibold : .regular)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
+                            HStack(spacing: MoonReaderSpacing.xs) {
+                                Text(item.title)
+                                    .font(.subheadline)
+                                    .fontWeight(item.href == selectedHref ? .semibold : .regular)
+                                    .foregroundStyle(item.href == selectedHref ? Color.accentColor : Color.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
+                    .listStyle(.sidebar)
                 }
             case .bookmarks:
                 bookmarksPanel
@@ -602,111 +305,84 @@ struct EPUBReaderScreen: View {
 
     @ViewBuilder
     private func readerControls(contents: EpubContents) -> some View {
-        HStack(spacing: 10) {
-            Button {
+        ReaderToolbarBar {
+            ToolbarIconButton(
+                title: "Toggle Sidebar",
+                systemImage: "sidebar.left",
+                isActive: showSidebar,
+                helpText: "Show or hide contents, bookmarks, and search"
+            ) {
                 showSidebar.toggle()
-            } label: {
-                Label("Sidebar", systemImage: "sidebar.left")
             }
-            .help("Toggle reader sidebar")
 
-            Button {
+            Divider()
+                .frame(height: 16)
+                .padding(.horizontal, MoonReaderSpacing.xxs)
+
+            ToolbarIconButton(
+                title: "Previous",
+                systemImage: "chevron.left",
+                isDisabled: currentChapterIndex == 0 && (!appearance.layoutMode.isPaged || currentLocation.pageIndex == 0),
+                helpText: "Previous page or chapter (←)"
+            ) {
                 stepPageOrChapter(delta: -1, contents: contents)
-            } label: {
-                Label("Previous", systemImage: "chevron.left")
             }
             .keyboardShortcut(.leftArrow, modifiers: [])
-            .disabled(currentChapterIndex == 0 && (!appearance.layoutMode.isPaged || currentLocation.pageIndex == 0))
-            .help("Previous page or chapter (←)")
 
-            Button {
+            ToolbarIconButton(
+                title: "Next",
+                systemImage: "chevron.right",
+                isDisabled: currentChapterIndex >= contents.readingOrder.count - 1
+                    && (!appearance.layoutMode.isPaged || currentLocation.pageIndex >= max(0, currentLocation.pageCount - 1)),
+                helpText: "Next page or chapter (→)"
+            ) {
                 stepPageOrChapter(delta: 1, contents: contents)
-            } label: {
-                Label("Next", systemImage: "chevron.right")
             }
             .keyboardShortcut(.rightArrow, modifiers: [])
-            .disabled(
-                currentChapterIndex >= contents.readingOrder.count - 1
-                    && (!appearance.layoutMode.isPaged || currentLocation.pageIndex >= max(0, currentLocation.pageCount - 1))
-            )
-            .help("Next page or chapter (→)")
-
-            Picker("Layout", selection: $appearance.layoutMode) {
+        } center: {
+            Picker("Layout Mode", selection: $appearance.layoutMode) {
                 ForEach(EPUBLayoutMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+                    Image(systemName: mode.symbol)
+                        .help(mode.rawValue)
+                        .accessibilityLabel(mode.rawValue)
+                        .tag(mode)
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 230)
-
-            Spacer()
-
-            Button {
+            .labelsHidden()
+            .frame(width: 118)
+            .help("Reading layout: Scroll, Single Page, or Two-Page Spread")
+        } trailing: {
+            ToolbarIconButton(
+                title: "Add Bookmark",
+                systemImage: "bookmark",
+                helpText: "Bookmark current location (⌘B)"
+            ) {
                 addBookmarkAtCurrentLocation()
                 sidebarTab = .bookmarks
                 showSidebar = true
-            } label: {
-                Label("Bookmark", systemImage: "bookmark")
             }
             .keyboardShortcut("b", modifiers: [.command])
-            .help("Bookmark current position (⌘B)")
 
-            Button {
+            ToolbarIconButton(
+                title: "Search in Book",
+                systemImage: "magnifyingglass",
+                isActive: showSidebar && sidebarTab == .search,
+                helpText: "Search book text (⌘F)"
+            ) {
                 sidebarTab = .search
                 showSidebar = true
-            } label: {
-                Label("Search", systemImage: "magnifyingglass")
             }
             .keyboardShortcut("f", modifiers: [.command])
-            .help("Search in book (⌘F)")
 
-            Picker("Theme", selection: $appearance.theme) {
-                ForEach(EPUBReaderTheme.allCases) { theme in
-                    Text(theme.rawValue).tag(theme)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 118)
-
-            Button {
-                appearance.fontScale = max(80, appearance.fontScale - 10)
-            } label: {
-                Image(systemName: "textformat.size.smaller")
-            }
-            .keyboardShortcut("-", modifiers: [.command])
-            .help("Decrease text size (⌘-)")
-            .disabled(appearance.fontScale <= 80)
-
-            Text("\(appearance.fontScale)%")
-                .font(.caption)
-                .monospacedDigit()
-                .frame(width: 40)
-
-            Button {
-                appearance.fontScale = min(200, appearance.fontScale + 10)
-            } label: {
-                Image(systemName: "textformat.size.larger")
-            }
-            .keyboardShortcut("=", modifiers: [.command])
-            .help("Increase text size (⌘=)")
-            .disabled(appearance.fontScale >= 200)
-
-            Button {
-                showTypographyPopover.toggle()
-            } label: {
-                Label("Typography", systemImage: "textformat")
-            }
-            .help("Typography and layout settings")
-            .popover(isPresented: $showTypographyPopover, arrowEdge: .bottom) {
-                typographyPopover
-            }
-
-            Button {
+            ToolbarIconButton(
+                title: "Reading Tools",
+                systemImage: "speaker.wave.2",
+                isActive: showToolsPopover,
+                helpText: "Read aloud, offline dictionary, and translation"
+            ) {
                 showToolsPopover.toggle()
-            } label: {
-                Label("Tools", systemImage: "speaker.wave.2")
             }
-            .help("Read aloud, offline dictionary, and translation")
             .popover(isPresented: $showToolsPopover, arrowEdge: .bottom) {
                 ReadingToolsPopover(
                     fetchVisibleText: { completion in
@@ -723,40 +399,53 @@ struct EPUBReaderScreen: View {
                     }
                 )
             }
+
+            ToolbarPillButton(
+                "Aa",
+                isActive: showTypographyPopover,
+                helpText: "Themes, font, text size, and spacing"
+            ) {
+                showTypographyPopover.toggle()
+            }
+            .popover(isPresented: $showTypographyPopover, arrowEdge: .bottom) {
+                typographyPopover
+            }
+
+            Menu {
+                Button("Smaller Text (⌘-)") {
+                    appearance.fontScale = max(80, appearance.fontScale - 10)
+                }
+                .keyboardShortcut("-", modifiers: [.command])
+                .disabled(appearance.fontScale <= 80)
+
+                Button("Larger Text (⌘=)") {
+                    appearance.fontScale = min(200, appearance.fontScale + 10)
+                }
+                .keyboardShortcut("=", modifiers: [.command])
+                .disabled(appearance.fontScale >= 200)
+
+                Divider()
+
+                Toggle("Restore Publisher Formatting", isOn: $appearance.usePublisherFormatting)
+
+                Button("Table of Contents") {
+                    sidebarTab = .contents
+                    showSidebar = true
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(minWidth: MoonReaderMetrics.controlMinHitSize, minHeight: MoonReaderMetrics.controlMinHitSize)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("More reading options")
+            .accessibilityLabel("More reading options")
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
     }
 
     private var typographyPopover: some View {
-        Form {
-            Picker("Font", selection: $appearance.fontFamily) {
-                ForEach(EPUBFontFamily.allCases) { family in
-                    Text(family.rawValue).tag(family)
-                }
-            }
-            if !appearance.layoutMode.isPaged {
-                Picker("Page Width", selection: $appearance.pageWidth) {
-                    ForEach(EPUBPageWidth.allCases) { width in
-                        Text(width.rawValue).tag(width)
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Line Spacing")
-                    Spacer()
-                    Text(String(format: "%.2f", appearance.lineSpacing))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-                Slider(value: $appearance.lineSpacing, in: 1.2...2.2, step: 0.05)
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 280)
-        .padding(8)
+        ReaderAppearancePopover(appearance: $appearance, showPublisherToggle: true)
     }
 
     private func stepPageOrChapter(delta: Int, contents: EpubContents) {
@@ -798,6 +487,12 @@ struct EPUBReaderScreen: View {
 
         if let prefs = try? getBookPreferences(bookId: bookID) {
             appearance = EPUBReaderAppearance(corePreferences: prefs)
+        } else {
+            appearance = EPUBReaderAppearance(
+                defaultThemeRaw: defaultThemeRaw,
+                defaultLayoutRaw: defaultLayoutRaw,
+                defaultFontScale: defaultFontScale
+            )
         }
         hasLoadedPreferences = true
 
