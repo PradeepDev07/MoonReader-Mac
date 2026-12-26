@@ -6,11 +6,14 @@
 uniffi::setup_scaffolding!();
 
 pub mod app_info;
+pub mod archive;
 pub mod epub;
 pub mod error;
 pub mod library;
+pub mod reader;
 
 pub use app_info::AppInfo;
+pub use archive::{ArchiveSummary, inspect_epub_archive};
 pub use epub::{EpubResource, read_epub_resource};
 pub use error::CoreError;
 pub use library::{
@@ -19,6 +22,10 @@ pub use library::{
     get_bookmark, inspect_epub, list_books_in_collection, list_collections, list_tags,
     list_tags_for_book, remove_book_from_collection, remove_tag_from_book, store_bookmark,
     update_book_metadata,
+};
+pub use reader::{
+    EpubSearchMatch, ReaderBookmark, ReadingPosition, add_reader_bookmark, delete_reader_bookmark,
+    get_reading_position, list_reader_bookmarks, save_reading_position, search_epub_text,
 };
 
 /// Return immutable application identity and runtime platform information.
