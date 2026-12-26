@@ -25,7 +25,7 @@ struct RootView: View {
     @State private var importCompleted = 0
     @State private var importTotal = 0
     @State private var currentImportDetail = ""
-    @State private var importCancellation: ImportCancellation?
+    @State private var importCancellation: ImportCancellation?\n    @State private var selectedBookForReading: BookRecord?\n    @State private var isReaderPresented = false
 
     var body: some View {
         NavigationSplitView {
@@ -65,6 +65,13 @@ struct RootView: View {
         }
         .sheet(isPresented: $isTagSheetPresented) {
             tagManagementSheet
+        }
+        .sheet(isPresented: $isReaderPresented) {
+            if let book = selectedBookForReading {
+                NavigationStack {
+                    EPUBReaderScreen(book: book)
+                }
+            }
         }
         .safeAreaInset(edge: .bottom) {
             if isImporting {
@@ -128,6 +135,12 @@ struct RootView: View {
                         }
                         .padding(.vertical, 4)
                         .contextMenu {
+                            if case .epub = book.format {
+                                Button("Read") {
+                                    selectedBookForReading = book
+                                    isReaderPresented = true
+                                }
+                            }
                             Menu("Add to Collection") {
                                 if collections.isEmpty {
                                     Text("Create a collection first")
