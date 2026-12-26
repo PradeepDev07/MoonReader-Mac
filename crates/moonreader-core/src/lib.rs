@@ -11,7 +11,7 @@ pub mod library;
 
 pub use app_info::AppInfo;
 pub use error::CoreError;
-pub use library::{BookFormat, BookRecord};
+pub use library::{BookFormat, BookRecord, get_bookmark, store_bookmark};
 
 /// Return immutable application identity and runtime platform information.
 #[uniffi::export]
