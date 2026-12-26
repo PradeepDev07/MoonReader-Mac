@@ -7,6 +7,7 @@ struct RootView: View {
     @State private var selection: NavigationItem? = .library
     @State private var coreInfo = appInfo()
     @State private var books: [BookRecord] = []
+    @State private var scopedURLs: [String: URL] = [:]
     @State private var errorMessage: String?
 
     var body: some View {
@@ -106,7 +107,14 @@ struct RootView: View {
             }
 
             do {
-                _ = try importBook(filePath: url.path)
+                let book = try importBook(filePath: url.path)
+                let bookmark = try url.bookmarkData(
+                    options: [.withSecurityScope],
+                    includingResourceValuesForKeys: nil,
+                    relativeTo: nil
+                )
+                try storeBookmark(bookId: book.id, bookmarkData: bookmark.base64EncodedString())
+                scopedURLs[book.id] = url
             } catch {
                 failures.append("\(url.lastPathComponent): \(error)")
             }
@@ -121,13 +129,55 @@ struct RootView: View {
     private func refreshLibrary() {
         do {
             books = try listBooks()
+            restoreSecurityScopedAccess(for: books)
         } catch {
             errorMessage = String(describing: error)
         }
     }
 
+    /// Resolve persisted bookmarks on launch and refresh stale bookmark data.
+    private func restoreSecurityScopedAccess(for books: [BookRecord]) {
+        for book in books where scopedURLs[book.id] == nil {
+            do {
+                guard
+                    let encoded = try getBookmark(bookId: book.id),
+                    let data = Data(base64Encoded: encoded)
+                else { continue }
+
+                var isStale = false
+                let url = try URL(
+                    resolvingBookmarkData: data,
+                    options: [.withSecurityScope],
+                    relativeTo: nil,
+                    bookmarkDataIsStale: &isStale
+                )
+                guard url.startAccessingSecurityScopedResource() else {
+                    continue
+                }
+                scopedURLs[book.id] = url
+
+                if isStale {
+                    let refreshed = try url.bookmarkData(
+                        options: [.withSecurityScope],
+                        includingResourceValuesForKeys: nil,
+                        relativeTo: nil
+                    )
+                    try storeBookmark(
+                        bookId: book.id,
+                        bookmarkData: refreshed.base64EncodedString()
+                    )
+                }
+            } catch {
+                errorMessage = "Could not restore access to \(book.title): \(error)"
+            }
+        }
+    }
+
     private func removeBook(_ book: BookRecord) {
         do {
+            if let url = scopedURLs.removeValue(forKey: book.id) {
+                url.stopAccessingSecurityScopedResource()
+            }
             try MoonReaderCore.removeBook(bookId: book.id)
             refreshLibrary()
         } catch {
