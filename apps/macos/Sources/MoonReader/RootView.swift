@@ -114,7 +114,6 @@ struct RootView: View {
                     relativeTo: nil
                 )
                 try storeBookmark(bookId: book.id, bookmarkData: bookmark.base64EncodedString())
-                scopedURLs[book.id] = url
             } catch {
                 failures.append("\(url.lastPathComponent): \(error)")
             }
