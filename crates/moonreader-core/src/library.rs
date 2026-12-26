@@ -2,7 +2,8 @@
 use crate::error::CoreError;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek};
+use zip::ZipArchive;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
@@ -50,6 +51,9 @@ pub struct BookRecord {
     pub file_size: u64,
     pub content_hash: String,
     pub imported_at: i64,
+    pub author: Option<String>,
+    pub publisher: Option<String>,
+    pub description: Option<String>,
 }
 
 fn database_path() -> Result<PathBuf, CoreError> {
@@ -168,6 +172,29 @@ fn open_database(path: &Path) -> Result<Connection, CoreError> {
             .map_err(|error| CoreError::Storage(error.to_string()))?;
     }
 
+    // Migration 3: bibliographic metadata extracted from supported documents.
+    if version < 3 {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute_batch(
+                "ALTER TABLE books ADD COLUMN author TEXT;
+                 ALTER TABLE books ADD COLUMN publisher TEXT;
+                 ALTER TABLE books ADD COLUMN description TEXT;",
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (3, ?1)",
+                [unix_timestamp()],
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+    }
+
     Ok(connection)
 }
 
@@ -216,10 +243,86 @@ fn record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
         file_size: row.get::<_, i64>(4)?.max(0) as u64,
         content_hash: row.get(5)?,
         imported_at: row.get(6)?,
+        author: row.get(7)?,
+        publisher: row.get(8)?,
+        description: row.get(9)?,
     })
 }
 
-const BOOK_COLUMNS: &str = "id, title, format, file_path, file_size, content_hash, imported_at";
+const BOOK_COLUMNS: &str = "id, title, format, file_path, file_size, content_hash, imported_at, author, publisher, description";
+
+/// Read a small XML member from an EPUB without allowing unbounded decompression.
+fn read_epub_xml<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+) -> Result<String, CoreError> {
+    let mut entry = archive
+        .by_name(name)
+        .map_err(|error| CoreError::Document(format!("invalid EPUB member {name}: {error}")))?;
+    if entry.size() > 2 * 1024 * 1024 {
+        return Err(CoreError::Document(format!("EPUB metadata member is too large: {name}")));
+    }
+    let mut xml = String::new();
+    entry
+        .take(2 * 1024 * 1024 + 1)
+        .read_to_string(&mut xml)
+        .map_err(|error| CoreError::Document(format!("cannot read EPUB metadata: {error}")))?;
+    if xml.len() > 2 * 1024 * 1024 {
+        return Err(CoreError::Document(format!("EPUB metadata member is too large: {name}")));
+    }
+    Ok(xml)
+}
+
+#[derive(Default)]
+struct ExtractedMetadata {
+    title: Option<String>,
+    author: Option<String>,
+    publisher: Option<String>,
+    description: Option<String>,
+}
+
+/// Extract the standard EPUB package metadata. Malformed optional metadata falls back safely.
+fn extract_epub_metadata(path: &Path) -> Result<ExtractedMetadata, CoreError> {
+    let file = File::open(path)
+        .map_err(|error| CoreError::Document(format!("cannot open EPUB: {error}")))?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|error| CoreError::Document(format!("invalid EPUB archive: {error}")))?;
+    if archive.len() > 20_000 {
+        return Err(CoreError::Document("EPUB contains too many archive entries".to_owned()));
+    }
+
+    let container = read_epub_xml(&mut archive, "META-INF/container.xml")?;
+    let container_doc = roxmltree::Document::parse(&container)
+        .map_err(|error| CoreError::Document(format!("invalid EPUB container.xml: {error}")))?;
+    let package_path = container_doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
+        .and_then(|node| node.attribute("full-path"))
+        .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))?;
+
+    let package = read_epub_xml(&mut archive, package_path)?;
+    let package_doc = roxmltree::Document::parse(&package)
+        .map_err(|error| CoreError::Document(format!("invalid EPUB package metadata: {error}")))?;
+    let metadata_node = package_doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "metadata")
+        .ok_or_else(|| CoreError::Document("EPUB metadata section is missing".to_owned()))?;
+
+    let value = |name: &str| {
+        metadata_node
+            .descendants()
+            .find(|node| node.is_element() && node.tag_name().name() == name)
+            .map(|node| node.text().unwrap_or_default().trim().to_owned())
+            .filter(|value| !value.is_empty())
+    };
+
+    Ok(ExtractedMetadata {
+        title: value("title"),
+        author: value("creator"),
+        publisher: value("publisher"),
+        description: value("description"),
+    })
+}
 
 /// Add an existing local book to the catalog. The original file is never modified or copied.
 #[uniffi::export]
@@ -259,12 +362,18 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
     let canonical_path =
         std::fs::canonicalize(&path).map_err(|error| CoreError::InvalidInput(error.to_string()))?;
     let canonical_path = canonical_path.to_string_lossy().into_owned();
-    let title = path
+    let filename_title = path
         .file_stem()
         .and_then(|value| value.to_str())
         .filter(|value| !value.trim().is_empty())
         .unwrap_or("Untitled")
         .to_owned();
+    let metadata = if format == BookFormat::Epub {
+        extract_epub_metadata(&path)?
+    } else {
+        ExtractedMetadata::default()
+    };
+    let title = metadata.title.clone().unwrap_or(filename_title);
     let size = metadata.len();
     let imported_at = unix_timestamp();
 
@@ -287,8 +396,8 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
     let id = Uuid::new_v4().to_string();
     connection
         .execute(
-            "INSERT INTO books(id, title, format, file_path, file_size, content_hash, imported_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO books(id, title, format, file_path, file_size, content_hash, imported_at, author, publisher, description)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 id,
                 title,
@@ -296,7 +405,10 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
                 canonical_path,
                 size as i64,
                 content_hash,
-                imported_at
+                imported_at,
+                metadata.author,
+                metadata.publisher,
+                metadata.description
             ],
         )
         .map_err(|error| CoreError::Storage(error.to_string()))?;
@@ -643,7 +755,7 @@ mod tests {
                 row.get(0)
             })
             .expect("migration version should be queryable");
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }
