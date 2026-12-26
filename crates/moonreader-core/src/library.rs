@@ -67,7 +67,7 @@ fn open_database(path: &Path) -> Result<Connection, CoreError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| CoreError::Storage(error.to_string()))?;
     }
-    let connection =
+    let mut connection =
         Connection::open(path).map_err(|error| CoreError::Storage(error.to_string()))?;
     connection
         .execute_batch(
@@ -76,52 +76,94 @@ fn open_database(path: &Path) -> Result<Connection, CoreError> {
              CREATE TABLE IF NOT EXISTS schema_migrations (
                  version INTEGER PRIMARY KEY,
                  applied_at INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS books (
-                 id TEXT PRIMARY KEY NOT NULL,
-                 title TEXT NOT NULL,
-                 format TEXT NOT NULL,
-                 file_path TEXT NOT NULL UNIQUE,
-                 file_size INTEGER NOT NULL,
-                 content_hash TEXT NOT NULL,
-                 imported_at INTEGER NOT NULL
-             );
-             CREATE INDEX IF NOT EXISTS idx_books_title ON books(title COLLATE NOCASE);
-             CREATE INDEX IF NOT EXISTS idx_books_imported_at ON books(imported_at DESC);
-             CREATE INDEX IF NOT EXISTS idx_books_content_hash ON books(content_hash);
-             CREATE TABLE IF NOT EXISTS book_access (
-                 book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(id) ON DELETE CASCADE,
-                 bookmark_data TEXT NOT NULL,
-                 updated_at INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS collections (
-                 id TEXT PRIMARY KEY NOT NULL,
-                 name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                 created_at INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS book_collections (
-                 book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
-                 collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-                 PRIMARY KEY(book_id, collection_id)
-             );
-             CREATE TABLE IF NOT EXISTS tags (
-                 id TEXT PRIMARY KEY NOT NULL,
-                 name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                 created_at INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS book_tags (
-                 book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
-                 tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-                 PRIMARY KEY(book_id, tag_id)
              );",
         )
         .map_err(|error| CoreError::Storage(error.to_string()))?;
-    connection
-        .execute(
-            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, ?1)",
-            [unix_timestamp()],
-        )
+
+    let mut version: i64 = connection
+        .query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| row.get(0))
         .map_err(|error| CoreError::Storage(error.to_string()))?;
+
+    // Migration 1: core book catalog and security-scoped file access.
+    if version < 1 {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS books (
+                     id TEXT PRIMARY KEY NOT NULL,
+                     title TEXT NOT NULL,
+                     format TEXT NOT NULL,
+                     file_path TEXT NOT NULL UNIQUE,
+                     file_size INTEGER NOT NULL,
+                     content_hash TEXT NOT NULL,
+                     imported_at INTEGER NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_books_title ON books(title COLLATE NOCASE);
+                 CREATE INDEX IF NOT EXISTS idx_books_imported_at ON books(imported_at DESC);
+                 CREATE INDEX IF NOT EXISTS idx_books_content_hash ON books(content_hash);
+                 CREATE TABLE IF NOT EXISTS book_access (
+                     book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                     bookmark_data TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );",
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (1, ?1)",
+                [unix_timestamp()],
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        version = 1;
+    }
+
+    // Migration 2: user-defined collections and reusable tags.
+    // IF NOT EXISTS also safely upgrades databases created by the earlier
+    // development build, which recorded version 1 after creating these tables.
+    if version < 2 {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS collections (
+                     id TEXT PRIMARY KEY NOT NULL,
+                     name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                     created_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS book_collections (
+                     book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                     collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+                     PRIMARY KEY(book_id, collection_id)
+                 );
+                 CREATE TABLE IF NOT EXISTS tags (
+                     id TEXT PRIMARY KEY NOT NULL,
+                     name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                     created_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS book_tags (
+                     book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                     tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                     PRIMARY KEY(book_id, tag_id)
+                 );",
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?1)",
+                [unix_timestamp()],
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+    }
+
     Ok(connection)
 }
 
