@@ -20,6 +20,11 @@ struct RootView: View {
     @State private var errorMessage: String?
     @State private var sortOption = "Recently Added"
     @State private var formatFilter = "All Formats"
+    @State private var isImporting = false
+    @State private var importCompleted = 0
+    @State private var importTotal = 0
+    @State private var currentImportDetail = ""
+    @State private var importCancellation: ImportCancellation?
 
     var body: some View {
         NavigationSplitView {
@@ -59,6 +64,11 @@ struct RootView: View {
         }
         .sheet(isPresented: $isTagSheetPresented) {
             tagManagementSheet
+        }
+        .safeAreaInset(edge: .bottom) {
+            if isImporting {
+                importProgressView
+            }
         }
     }
 
@@ -339,8 +349,35 @@ struct RootView: View {
         }
     }
 
+    private var importProgressView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                ProgressView(value: Double(importCompleted), total: Double(max(importTotal, 1)))
+                    .progressViewStyle(.linear)
+                Text("\(importCompleted)/\(importTotal)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 12) {
+                Text(currentImportDetail)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Button("Cancel after current file", role: .cancel) {
+                    importCancellation?.cancel()
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
     @MainActor
     private func importBooks() {
+        guard !isImporting else { return }
         let panel = NSOpenPanel()
         panel.title = "Import Books"
         panel.message = "Choose EPUB, PDF, text, Markdown or HTML files."
@@ -349,33 +386,88 @@ struct RootView: View {
         panel.allowedContentTypes = ["epub", "pdf", "txt", "md", "markdown", "html", "htm"]
             .compactMap { UTType(filenameExtension: $0, conformingTo: .item) }
 
-        guard panel.runModal() == .OK else { return }
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
 
-        var failures: [String] = []
-        for url in panel.urls {
-            let hasAccess = url.startAccessingSecurityScopedResource()
-            defer {
-                if hasAccess {
-                    url.stopAccessingSecurityScopedResource()
+        let urls = panel.urls
+        let cancellation = ImportCancellation()
+        importCancellation = cancellation
+        isImporting = true
+        importCompleted = 0
+        importTotal = urls.count
+        currentImportDetail = "Preparing import…"
+
+        // File hashing and EPUB inspection run away from the main thread. The Rust
+        // importer streams the source file in fixed-size chunks instead of loading
+        // the entire document into memory.
+        DispatchQueue.global(qos: .userInitiated).async { [urls, cancellation] in
+            var failures: [String] = []
+            var completed = 0
+            var wasCancelled = false
+
+            for url in urls {
+                if cancellation.isCancelled {
+                    wasCancelled = true
+                    break
+                }
+
+                let hasAccess = url.startAccessingSecurityScopedResource()
+                defer {
+                    if hasAccess {
+                        url.stopAccessingSecurityScopedResource()
+                    }
+                }
+
+                let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                let sizeLabel = ByteCountFormatter.string(
+                    fromByteCount: Int64(fileSize),
+                    countStyle: .file
+                )
+                let detail = fileSize >= 100 * 1024 * 1024
+                    ? "\(url.lastPathComponent) · \(sizeLabel) · large file, hashing in background"
+                    : "\(url.lastPathComponent) · \(sizeLabel)"
+                DispatchQueue.main.async {
+                    self.currentImportDetail = detail
+                }
+
+                do {
+                    let book = try importBook(filePath: url.path)
+                    let bookmark = try url.bookmarkData(
+                        options: [.withSecurityScope],
+                        includingResourceValuesForKeys: nil,
+                        relativeTo: nil
+                    )
+                    try storeBookmark(
+                        bookId: book.id,
+                        bookmarkData: bookmark.base64EncodedString()
+                    )
+                } catch {
+                    failures.append("\(url.lastPathComponent): \(error)")
+                }
+
+                completed += 1
+                let completedSnapshot = completed
+                DispatchQueue.main.async {
+                    self.importCompleted = completedSnapshot
                 }
             }
 
-            do {
-                let book = try importBook(filePath: url.path)
-                let bookmark = try url.bookmarkData(
-                    options: [.withSecurityScope],
-                    includingResourceValuesForKeys: nil,
-                    relativeTo: nil
-                )
-                try storeBookmark(bookId: book.id, bookmarkData: bookmark.base64EncodedString())
-            } catch {
-                failures.append("\(url.lastPathComponent): \(error)")
-            }
-        }
+            DispatchQueue.main.async {
+                self.isImporting = false
+                self.importCancellation = nil
+                self.currentImportDetail = ""
+                self.refreshLibrary()
 
-        refreshLibrary()
-        if !failures.isEmpty {
-            errorMessage = failures.joined(separator: "\n")
+                var messages = failures
+                if wasCancelled || cancellation.isCancelled {
+                    messages.insert(
+                        "Import cancelled after \(completed) of \(urls.count) files. The current file was allowed to finish.",
+                        at: 0
+                    )
+                }
+                if !messages.isEmpty {
+                    self.errorMessage = messages.joined(separator: "\n")
+                }
+            }
         }
     }
 
@@ -560,5 +652,23 @@ enum NavigationItem: String, CaseIterable {
         case .collections: "square.grid.2x2"
         case .settings: "gearshape"
         }
+    }
+}
+
+/// Thread-safe cancellation flag shared by the import worker and the UI.
+private final class ImportCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
     }
 }
