@@ -1,5 +1,6 @@
 import AppKit
 import MoonReaderCore
+import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -119,7 +120,7 @@ struct RootView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(book.title)
                                     .font(.headline)
-                                Text("\(book.format.displayName) · \(ByteCountFormatter.string(fromByteCount: Int64(book.fileSize), countStyle: .file))")
+                                Text("\(book.author.map { $0 + " · " } ?? "")\(book.format.displayName) · \(ByteCountFormatter.string(fromByteCount: Int64(book.fileSize), countStyle: .file))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -431,6 +432,21 @@ struct RootView: View {
 
                 do {
                     let book = try importBook(filePath: url.path)
+                    if book.format == .pdf, let document = PDFDocument(url: url),
+                       let attributes = document.documentAttributes {
+                        let title = attributes[PDFDocumentAttribute.titleAttribute] as? String
+                        let author = attributes[PDFDocumentAttribute.authorAttribute] as? String
+                        let description = attributes[PDFDocumentAttribute.subjectAttribute] as? String
+                        if title != nil || author != nil || description != nil {
+                            try updateBookMetadata(
+                                bookId: book.id,
+                                title: title,
+                                author: author,
+                                publisher: nil,
+                                description: description
+                            )
+                        }
+                    }
                     let bookmark = try url.bookmarkData(
                         options: [.withSecurityScope],
                         includingResourceValuesForKeys: nil,
