@@ -27,11 +27,16 @@ cargo test --workspace
 
 ## Swift
 
+Generate the Rust-to-Swift UniFFI bindings before building the app:
+
 ```sh
+bash scripts/generate-swift-bindings.sh
 cd apps/macos
 swift build
 swift test
 ```
+
+The generated files are written to `target/generated/swift` and are build artifacts, not source files.
 
 ## Xcode
 Open the Swift package folder in Xcode, or later open the generated Xcode project/workspace once app packaging is introduced.
