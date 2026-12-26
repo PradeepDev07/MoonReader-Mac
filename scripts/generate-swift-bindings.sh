@@ -9,7 +9,7 @@ SWIFT_TARGET_DIR="$ROOT_DIR/apps/macos/Sources/MoonReaderCore"
 FFI_TARGET_DIR="$ROOT_DIR/apps/macos/Sources/MoonReaderCoreFFI"
 
 cargo build -p moonreader-core
-rm -rf "$OUTPUT_DIR"
+rm -rf "$OUTPUT_DIR" "$SWIFT_TARGET_DIR" "$FFI_TARGET_DIR"
 mkdir -p "$OUTPUT_DIR" "$SWIFT_TARGET_DIR" "$FFI_TARGET_DIR"
 
 cargo run -p moonreader-core --bin uniffi-bindgen -- generate \
