@@ -13,17 +13,17 @@ struct RootView: View {
         } detail: {
             switch selection ?? .library {
             case .library:
-                ContentUnavailableView(
-                    "Your library is empty",
+                EmptyStateView(
+                    title: "Your library is empty",
                     systemImage: "books.vertical",
-                    description: Text("Import EPUB, PDF and other supported books to get started.")
+                    message: "Import EPUB, PDF and other supported books to get started."
                 )
             case .recent:
-                ContentUnavailableView("No recent books", systemImage: "clock")
+                EmptyStateView(title: "No recent books", systemImage: "clock")
             case .collections:
-                ContentUnavailableView("No collections", systemImage: "square.grid.2x2")
+                EmptyStateView(title: "No collections", systemImage: "square.grid.2x2")
             case .settings:
-                ContentUnavailableView("Settings", systemImage: "gearshape")
+                EmptyStateView(title: "Settings", systemImage: "gearshape")
             }
         }
         .toolbar {
@@ -34,6 +34,35 @@ struct RootView: View {
                 .help("Book import will be implemented in the library milestone.")
             }
         }
+    }
+}
+
+private struct EmptyStateView: View {
+    let title: String
+    let systemImage: String
+    var message: String? = nil
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.system(size: 40, weight: .regular))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            Text(title)
+                .font(.title2)
+                .fontWeight(.semibold)
+
+            if let message {
+                Text(message)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 360)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(32)
     }
 }
 
