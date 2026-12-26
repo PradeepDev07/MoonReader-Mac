@@ -3,6 +3,9 @@
 **/target
 Cargo.lock
 
+# Packaging
+/dist
+
 # Swift / Xcode
 .build/
 DerivedData/

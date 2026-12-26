@@ -1,0 +1,29 @@
+name: Release macOS DMG
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build and package macOS DMG
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build .app bundle and DMG
+        run: bash scripts/package-macos.sh
+      - name: Upload packaged artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MoonReader-Mac-arm64
+          path: |
+            dist/MoonReader-Mac-arm64.dmg
+            dist/MoonReader.app

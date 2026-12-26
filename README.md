@@ -2,7 +2,7 @@
 
 A native macOS eBook library and reader, built with SwiftUI and a Rust core.
 
-> Project status: early foundation. The repository is being built incrementally; features are not considered complete until implemented and tested.
+> Project status: Phases 0.1–0.9 implemented and CI-tested; `.app` bundle and `.dmg` packaging implemented in `scripts/package-macos.sh` (Developer ID signing and Apple notarization require Apple Developer credentials).
 
 ## Product direction
 
@@ -44,7 +44,7 @@ swift build
 swift test
 ```
 
-The Swift package is a development shell. Distribution as a signed, notarized `.app`/DMG will be added after the app structure and Rust bridge are established.
+The Swift package builds both a development shell and a packaged `.app`/DMG via `bash scripts/package-macos.sh`. Developer ID signing and notarization require `DEVELOPER_ID_APPLICATION` and `APPLE_NOTARY_KEYCHAIN_PROFILE` environment variables.
 
 ## Engineering principles
 
@@ -55,4 +55,4 @@ The Swift package is a development shell. Distribution as a signed, notarized `.
 5. Keep UI concerns in Swift and document/domain logic in Rust.
 6. Add tests and update `docs/ROADMAP.md` with every meaningful feature.
 
-See [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), and [Development](docs/DEVELOPMENT.md).
+See [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md), [Development](docs/DEVELOPMENT.md), [User Guide](docs/USER_GUIDE.md), [Security](docs/SECURITY.md), [Formats](docs/FORMATS.md), and [Release Notes](docs/RELEASE_NOTES.md).

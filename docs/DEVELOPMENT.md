@@ -47,5 +47,10 @@ Run the binding generation script before opening/building the Swift package in X
 ## Resource constraints
 For an 8 GB Apple Silicon Mac, build one target at a time, avoid unnecessary parallel builds, and keep generated artifacts out of Git. Use `CARGO_BUILD_JOBS=2` if memory pressure becomes an issue.
 
-## Current limitation
-The Rust-to-Swift bridge currently exposes application metadata as a smoke-test API. Library import, book parsing, reading progress, and reader screens are still planned features; see `docs/ROADMAP.md`.
+## Packaging (.app and .dmg)
+
+```sh
+bash scripts/package-macos.sh
+```
+
+Set `DEVELOPER_ID_APPLICATION` and `APPLE_NOTARY_KEYCHAIN_PROFILE` for Developer ID code signing and Apple notarization; without them, the script applies an ad-hoc signature and creates `dist/MoonReader-Mac-arm64.dmg`.

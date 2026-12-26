@@ -66,16 +66,16 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] Calibre content-server support (explicit network access) (Calibre /ajax/books JSON parser + opt-in CatalogBrowserView; Rust and Swift CI passed)
 
 ## 0.9 Reliability
-- [~] Backup and restore (atomic SQLite VACUUM INTO + BLAKE3-verified .mrbackup ZIP + pre-restore safety snapshot; Rust tests and Swift build passed, CI pending)
-- [~] Large-library performance tests (10,000-book SQLite seed and query budget test in backup.rs; Rust tests passed, CI pending)
-- [~] Accessibility audit (VoiceOver labels/hints across Library, Settings, stats chart, and reader controls; Swift build passed, CI pending)
-- [~] Crash recovery and malformed-file tests (WAL checkpoint + integrity check + missing-file relink + truncated/malformed EPUB/FB2/RTF/DOCX/CBZ/backup tests; Rust tests and Swift build passed, CI pending)
-- [~] Privacy and security review (documented in docs/SECURITY.md; CI pending)
+- [x] Backup and restore (atomic SQLite VACUUM INTO + BLAKE3-verified .mrbackup ZIP + pre-restore safety snapshot; Rust and Swift CI passed)
+- [x] Large-library performance tests (10,000-book SQLite seed and query budget test in backup.rs; Rust and Swift CI passed)
+- [x] Accessibility audit (VoiceOver labels/hints across Library, Settings, stats chart, and reader controls; Rust and Swift CI passed)
+- [x] Crash recovery and malformed-file tests (WAL checkpoint + integrity check + missing-file relink + truncated/malformed EPUB/FB2/RTF/DOCX/CBZ/backup tests; Rust and Swift CI passed)
+- [x] Privacy and security review (documented in docs/SECURITY.md; Rust and Swift CI passed)
 
 ## 1.0 Distribution
-- [ ] Signed macOS application
-- [ ] Notarization
-- [ ] DMG packaging
-- [ ] Release notes and user documentation
+- [~] Signed macOS application (automated .app bundle, entitlements, and codesign script in scripts/package-macos.sh; ad-hoc signed locally, Developer ID signing requires Apple Developer certificate)
+- [!] Notarization (xcrun notarytool + stapler automated in scripts/package-macos.sh; blocked on Apple Developer ID credentials and Xcode notarytool)
+- [~] DMG packaging (hdiutil UDZO DMG creation and verification in scripts/package-macos.sh and .github/workflows/release.yml; CI pending)
+- [~] Release notes and user documentation (docs/USER_GUIDE.md, docs/RELEASE_NOTES.md, README.md, docs/DEVELOPMENT.md updated; CI pending)
 
 A checkbox is only marked complete after implementation and relevant automated/manual validation.
