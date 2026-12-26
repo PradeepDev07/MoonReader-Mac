@@ -151,11 +151,15 @@ private final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
                         "Content-Security-Policy": "default-src 'none'; img-src moonreader-epub: data:; style-src moonreader-epub: 'unsafe-inline'; font-src moonreader-epub:; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
                     ]
                 )!
-                urlSchemeTask.didReceive(response)
-                urlSchemeTask.didReceive(Data(resource.bytes))
-                urlSchemeTask.didFinish()
+                DispatchQueue.main.async {
+                    urlSchemeTask.didReceive(response)
+                    urlSchemeTask.didReceive(Data(resource.bytes))
+                    urlSchemeTask.didFinish()
+                }
             } catch {
-                urlSchemeTask.didFailWithError(error)
+                DispatchQueue.main.async {
+                    urlSchemeTask.didFailWithError(error)
+                }
             }
         }
     }
