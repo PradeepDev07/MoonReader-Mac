@@ -28,4 +28,19 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(literal.contains("\\\"quoted\\\""))
         XCTAssertTrue(literal.contains("\\n"))
     }
+
+    func testRestoreTargetDistinguishesPositionAndSearchHits() {
+        let pos = EPUBLocationRestoreTarget.position(
+            anchor: "/0/2",
+            quote: "Opening line",
+            scrollFraction: 0.35
+        )
+        XCTAssertNil(pos.searchQuery)
+        XCTAssertEqual(pos.anchor, "/0/2")
+        XCTAssertEqual(pos.scrollFraction, 0.35, accuracy: 0.0001)
+
+        let hit = EPUBLocationRestoreTarget.searchHit(query: "Ishmael", occurrence: 2)
+        XCTAssertEqual(hit.searchQuery, "Ishmael")
+        XCTAssertEqual(hit.searchOccurrence, 2)
+    }
 }

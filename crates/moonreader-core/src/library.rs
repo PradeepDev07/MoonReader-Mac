@@ -1,4 +1,5 @@
 //! Local library catalog and safe file identification.
+use crate::archive::{ArchiveLimits, inspect_zip_file, read_bounded_entry};
 use crate::error::CoreError;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::fs::File;
@@ -68,7 +69,11 @@ fn database_path() -> Result<PathBuf, CoreError> {
         .join("moonreader.sqlite"))
 }
 
-fn open_database(path: &Path) -> Result<Connection, CoreError> {
+pub(crate) fn open_default_database() -> Result<Connection, CoreError> {
+    open_database(&database_path()?)
+}
+
+pub(crate) fn open_database(path: &Path) -> Result<Connection, CoreError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| CoreError::Storage(error.to_string()))?;
     }
@@ -215,10 +220,67 @@ fn open_database(path: &Path) -> Result<Connection, CoreError> {
             .map_err(|error| CoreError::Storage(error.to_string()))?;
     }
 
+    // Migration 5: reading positions, bookmarks, and EPUB FTS5 full-text search index.
+    if version < 5 {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS reading_positions (
+                     book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                     spine_index INTEGER NOT NULL,
+                     chapter_href TEXT NOT NULL,
+                     anchor TEXT NOT NULL,
+                     quote TEXT NOT NULL DEFAULT '',
+                     scroll_fraction REAL NOT NULL DEFAULT 0.0,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS bookmarks (
+                     id TEXT PRIMARY KEY NOT NULL,
+                     book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                     title TEXT NOT NULL,
+                     spine_index INTEGER NOT NULL,
+                     chapter_href TEXT NOT NULL,
+                     anchor TEXT NOT NULL,
+                     quote TEXT NOT NULL DEFAULT '',
+                     scroll_fraction REAL NOT NULL DEFAULT 0.0,
+                     created_at INTEGER NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_bookmarks_book_id ON bookmarks(book_id, created_at DESC);
+                 CREATE TABLE IF NOT EXISTS epub_search_chapters (
+                     book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                     spine_index INTEGER NOT NULL,
+                     chapter_href TEXT NOT NULL,
+                     chapter_title TEXT NOT NULL,
+                     body_text TEXT NOT NULL,
+                     PRIMARY KEY(book_id, spine_index)
+                 );
+                 CREATE VIRTUAL TABLE IF NOT EXISTS epub_search_fts USING fts5(
+                     book_id UNINDEXED,
+                     spine_index UNINDEXED,
+                     chapter_href UNINDEXED,
+                     chapter_title,
+                     body_text,
+                     tokenize = 'unicode61'
+                 );",
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (5, ?1)",
+                [unix_timestamp()],
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+    }
+
     Ok(connection)
 }
 
-fn unix_timestamp() -> i64 {
+pub(crate) fn unix_timestamp() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -277,25 +339,9 @@ fn read_epub_xml<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     name: &str,
 ) -> Result<String, CoreError> {
-    let entry = archive
-        .by_name(name)
-        .map_err(|error| CoreError::Document(format!("invalid EPUB member {name}: {error}")))?;
-    if entry.size() > 2 * 1024 * 1024 {
-        return Err(CoreError::Document(format!(
-            "EPUB metadata member is too large: {name}"
-        )));
-    }
-    let mut xml = String::new();
-    entry
-        .take(2 * 1024 * 1024 + 1)
-        .read_to_string(&mut xml)
-        .map_err(|error| CoreError::Document(format!("cannot read EPUB metadata: {error}")))?;
-    if xml.len() > 2 * 1024 * 1024 {
-        return Err(CoreError::Document(format!(
-            "EPUB metadata member is too large: {name}"
-        )));
-    }
-    Ok(xml)
+    let bytes = read_bounded_entry(archive, name, 2 * 1024 * 1024)?;
+    String::from_utf8(bytes)
+        .map_err(|error| CoreError::Document(format!("cannot decode EPUB XML {name}: {error}")))
 }
 
 #[derive(Default)]
@@ -377,15 +423,12 @@ pub struct EpubContents {
 /// Inspect an EPUB's package, reading order and navigation without extracting its contents.
 #[uniffi::export]
 pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
-    let file = File::open(&file_path)
+    let path = Path::new(&file_path);
+    inspect_zip_file(path, ArchiveLimits::default())?;
+    let file = File::open(path)
         .map_err(|error| CoreError::Document(format!("cannot open EPUB: {error}")))?;
     let mut archive = ZipArchive::new(file)
         .map_err(|error| CoreError::Document(format!("invalid EPUB archive: {error}")))?;
-    if archive.len() > 20_000 {
-        return Err(CoreError::Document(
-            "EPUB contains too many archive entries".to_owned(),
-        ));
-    }
 
     let container = read_epub_xml(&mut archive, "META-INF/container.xml")?;
     let container_doc = roxmltree::Document::parse(&container)
@@ -720,12 +763,20 @@ fn save_cover(book_id: &str, bytes: &[u8], extension: &str) -> Result<String, Co
 
 /// Delete only a cover asset whose location and filename match this catalog entry.
 fn remove_managed_cover(book_id: &str, cover_path: Option<&str>) -> Result<(), CoreError> {
+    let directory = cover_directory()?;
+    remove_managed_cover_in(&directory, book_id, cover_path)
+}
+
+fn remove_managed_cover_in(
+    directory: &Path,
+    book_id: &str,
+    cover_path: Option<&str>,
+) -> Result<(), CoreError> {
     let Some(cover_path) = cover_path else {
         return Ok(());
     };
-    let directory = cover_directory()?;
     let path = Path::new(cover_path);
-    if path.parent() != Some(directory.as_path())
+    if path.parent() != Some(directory)
         || path.file_stem().and_then(|value| value.to_str()) != Some(book_id)
         || !matches!(
             path.extension().and_then(|value| value.to_str()),
@@ -788,6 +839,7 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
         .unwrap_or("Untitled")
         .to_owned();
     let extracted_metadata = if format == BookFormat::Epub {
+        inspect_zip_file(&path, ArchiveLimits::default())?;
         extract_epub_metadata(&path)?
     } else {
         ExtractedMetadata::default()
@@ -1389,22 +1441,24 @@ mod tests {
 
     #[test]
     fn removes_only_cover_files_owned_by_the_book() {
-        use super::{cover_directory, remove_managed_cover};
+        use super::remove_managed_cover_in;
         let book_id = format!("cover-cleanup-{}", uuid::Uuid::new_v4());
-        let directory = cover_directory().unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("moonreader-covers-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let cover = directory.join(format!("{book_id}.png"));
         std::fs::write(&cover, b"test cover").unwrap();
 
-        remove_managed_cover(&book_id, Some(cover.to_str().unwrap())).unwrap();
+        remove_managed_cover_in(&directory, &book_id, Some(cover.to_str().unwrap())).unwrap();
         assert!(!cover.exists());
 
         let unrelated = std::env::temp_dir().join(format!("{book_id}.png"));
         std::fs::write(&unrelated, b"keep this file").unwrap();
-        remove_managed_cover(&book_id, Some(unrelated.to_str().unwrap())).unwrap();
+        remove_managed_cover_in(&directory, &book_id, Some(unrelated.to_str().unwrap())).unwrap();
         assert!(unrelated.exists());
         let _ = std::fs::remove_file(unrelated);
-        assert!(remove_managed_cover(&book_id, None).is_ok());
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(remove_managed_cover_in(&directory, &book_id, None).is_ok());
     }
 
     #[test]
@@ -1434,7 +1488,7 @@ mod tests {
                 row.get(0)
             })
             .expect("migration version should be queryable");
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }
@@ -1494,7 +1548,7 @@ mod tests {
 
         assert_eq!(title, "Existing Book");
         assert_eq!(bookmark, "bookmark");
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }

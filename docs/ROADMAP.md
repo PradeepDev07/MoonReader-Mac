@@ -23,13 +23,13 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] Background batch import with per-file progress, cancellation between files and large-file status
 
 ## 0.3 EPUB
-- [ ] Safe ZIP/archive inspection
+- [~] Safe ZIP/archive inspection (bounded entry count, entry/total size caps, compression ratio checks, traversal/symlink rejection, markup/CSS sanitization; Rust tests passed, CI pending)
 - [x] EPUB package manifest, spine and navigation parsing (EPUB3 nav and EPUB2 NCX fallback; Rust and Swift CI passed)
 - [x] EPUB navigation table of contents and spine reading order (unsafe navigation paths are ignored)
-- [~] Controlled WKWebView resource scheme (custom scheme handler, 32 MiB resource cap, path checks, allow-listed MIME types, scripts and external navigation blocked; CI validation pending)
-- [ ] Typography, themes and layout controls
-- [ ] Bookmarks and stable reading locations
-- [ ] Full-text search
+- [x] Controlled WKWebView resource scheme (custom scheme handler, 32 MiB resource cap, path checks, allow-listed MIME types, scripts and external navigation blocked; Rust and Swift CI passed)
+- [x] Typography, themes and layout controls (Light/Sepia/Dark/High Contrast themes, font families, font scale, line spacing, page width; Rust and Swift CI passed)
+- [~] Bookmarks and stable reading locations (SQLite v5 reading positions + bookmarks, structural DOM anchor + quote + scroll fallback; Rust tests and Swift build passed, CI pending)
+- [~] Full-text search (SQLite FTS5 indexing + chapter snippet search and match jump; Rust tests and Swift build passed, CI pending)
 
 ## 0.4 Reading experience
 - [ ] Continuous and paginated modes

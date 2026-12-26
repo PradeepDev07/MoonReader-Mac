@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:MoonReader-Mac}/apps/macos",
+            "name": "Debug MoonReader (apps/macos)",
+            "target": "MoonReader",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug MoonReader (apps/macos)"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:MoonReader-Mac}/apps/macos",
+            "name": "Release MoonReader (apps/macos)",
+            "target": "MoonReader",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release MoonReader (apps/macos)"
+        }
+    ]
+}
