@@ -406,6 +406,27 @@ pub fn add_book_to_collection(book_id: String, collection_id: String) -> Result<
     Ok(())
 }
 
+/// Return the books assigned to a collection, newest imports first.
+#[uniffi::export]
+pub fn list_books_in_collection(collection_id: String) -> Result<Vec<BookRecord>, CoreError> {
+    let connection = open_database(&database_path()?)?;
+    let mut statement = connection
+        .prepare(&format!(
+            "SELECT b.{}, b.{}, b.{}, b.{}, b.{}, b.{}, b.{}
+             FROM books b
+             INNER JOIN book_collections bc ON bc.book_id = b.id
+             WHERE bc.collection_id = ?1
+             ORDER BY b.imported_at DESC, b.title COLLATE NOCASE",
+            "id", "title", "format", "file_path", "file_size", "content_hash", "imported_at"
+        ))
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    let rows = statement
+        .query_map([collection_id], record_from_row)
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| CoreError::Storage(error.to_string()))
+}
+
 /// Remove a book from a collection.
 #[uniffi::export]
 pub fn remove_book_from_collection(
