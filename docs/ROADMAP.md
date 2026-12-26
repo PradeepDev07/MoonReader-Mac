@@ -16,15 +16,16 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] Import records with BLAKE3 fingerprints and duplicate detection
 - [x] Bookshelf listing and remove-from-library (source files are retained)
 - [x] Persistent security-scoped bookmarks for sandbox-safe access after relaunch
-- [x] EPUB package metadata extraction (title, creator, publisher and description); PDF metadata pending
+- [x] EPUB package metadata extraction (title, creator, publisher and description)
+- [x] PDF title, author and subject metadata extraction through PDFKit
 - [x] EPUB cover extraction, thumbnails and safe generated-asset cleanup
 - [x] Collections and tags (SQLite relationships and collection creation/list UI), sorting and format filters
-- [ ] Import progress, cancellation and large-file UX
+- [x] Background batch import with per-file progress, cancellation between files and large-file status
 
 ## 0.3 EPUB
 - [ ] Safe ZIP/archive inspection
-- [ ] EPUB2/EPUB3 package parsing
-- [ ] Navigation and spine
+- [~] EPUB package manifest and spine parsing (EPUB2/EPUB3; navigation parsing implemented, CI validation pending)
+- [~] EPUB navigation table of contents and spine reading order (implementation in progress validation)
 - [ ] Controlled WKWebView resource scheme
 - [ ] Typography, themes and layout controls
 - [ ] Bookmarks and stable reading locations
