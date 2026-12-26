@@ -3,8 +3,8 @@ use crate::error::CoreError;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::fs::File;
 use std::io::{Read, Seek};
-use zip::ZipArchive;
 use std::path::{Path, PathBuf};
+use zip::ZipArchive;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
@@ -260,7 +260,9 @@ fn read_epub_xml<R: Read + Seek>(
         .by_name(name)
         .map_err(|error| CoreError::Document(format!("invalid EPUB member {name}: {error}")))?;
     if entry.size() > 2 * 1024 * 1024 {
-        return Err(CoreError::Document(format!("EPUB metadata member is too large: {name}")));
+        return Err(CoreError::Document(format!(
+            "EPUB metadata member is too large: {name}"
+        )));
     }
     let mut xml = String::new();
     entry
@@ -288,7 +290,9 @@ fn extract_epub_metadata(path: &Path) -> Result<ExtractedMetadata, CoreError> {
     let mut archive = ZipArchive::new(file)
         .map_err(|error| CoreError::Document(format!("invalid EPUB archive: {error}")))?;
     if archive.len() > 20_000 {
-        return Err(CoreError::Document("EPUB contains too many archive entries".to_owned()));
+        return Err(CoreError::Document(
+            "EPUB contains too many archive entries".to_owned(),
+        ));
     }
 
     let container = read_epub_xml(&mut archive, "META-INF/container.xml")?;
@@ -732,11 +736,14 @@ mod tests {
     #[test]
     fn extracts_epub_package_metadata() {
         use std::io::Write;
-        let path = std::env::temp_dir().join(format!("moonreader-metadata-{}.epub", uuid::Uuid::new_v4()));
+        let path =
+            std::env::temp_dir().join(format!("moonreader-metadata-{}.epub", uuid::Uuid::new_v4()));
         let file = std::fs::File::create(&path).expect("fixture should be created");
         let mut archive = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default();
-        archive.start_file("META-INF/container.xml", options).unwrap();
+        archive
+            .start_file("META-INF/container.xml", options)
+            .unwrap();
         archive.write_all(br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>"#).unwrap();
         archive.start_file("OPS/content.opf", options).unwrap();
         archive.write_all(br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Sample Novel</dc:title><dc:creator>Jane Author</dc:creator><dc:publisher>Example Press</dc:publisher><dc:description>A sample description.</dc:description></metadata></package>"#).unwrap();
@@ -746,7 +753,10 @@ mod tests {
         assert_eq!(metadata.title.as_deref(), Some("Sample Novel"));
         assert_eq!(metadata.author.as_deref(), Some("Jane Author"));
         assert_eq!(metadata.publisher.as_deref(), Some("Example Press"));
-        assert_eq!(metadata.description.as_deref(), Some("A sample description."));
+        assert_eq!(
+            metadata.description.as_deref(),
+            Some("A sample description.")
+        );
         let _ = std::fs::remove_file(path);
     }
 
