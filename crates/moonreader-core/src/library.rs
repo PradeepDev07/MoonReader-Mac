@@ -358,7 +358,11 @@ const MAX_COVER_BYTES: u64 = 10 * 1024 * 1024;
 fn safe_archive_member_path(package_path: &str, href: &str) -> Option<String> {
     if href.is_empty()
         || href.starts_with('/')
-        || href.contains(['\\', ':', '?', '#', '%'])
+        || href.contains('\\')
+        || href.contains(':')
+        || href.contains('?')
+        || href.contains('#')
+        || href.contains('%')
     {
         return None;
     }
@@ -944,6 +948,51 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unsafe_cover_paths() {
+        assert_eq!(
+            super::safe_archive_member_path("OPS/package.opf", "images/cover.png"),
+            Some("OPS/images/cover.png".to_owned())
+        );
+        assert_eq!(
+            super::safe_archive_member_path("OPS/package.opf", "../cover.png"),
+            None
+        );
+        assert_eq!(
+            super::safe_archive_member_path("OPS/package.opf", "/etc/passwd"),
+            None
+        );
+        assert_eq!(
+            super::safe_archive_member_path("OPS/package.opf", "images\\cover.png"),
+            None
+        );
+    }
+
+    #[test]
+    fn extracts_epub3_cover_image() {
+        use std::io::Write;
+        let path =
+            std::env::temp_dir().join(format!("moonreader-cover-{}.epub", uuid::Uuid::new_v4()));
+        let file = std::fs::File::create(&path).expect("fixture should be created");
+        let mut archive = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        archive.start_file("META-INF/container.xml", options).unwrap();
+        archive.write_all(br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OPS/package.opf"/></rootfiles></container>"#).unwrap();
+        archive.start_file("OPS/package.opf", options).unwrap();
+        archive.write_all(br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><metadata/><manifest><item id="cover" href="images/cover.png" media-type="image/png" properties="cover-image"/></manifest></package>"#).unwrap();
+        archive.start_file("OPS/images/cover.png", options).unwrap();
+        let png_header = b"\x89PNG\r\n\x1a\nfixture";
+        archive.write_all(png_header).unwrap();
+        archive.finish().unwrap();
+
+        let cover = super::extract_epub_cover(&path)
+            .expect("cover extraction should succeed")
+            .expect("EPUB3 cover should be found");
+        assert_eq!(cover.1, "png");
+        assert_eq!(cover.0, png_header);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn identifies_supported_formats_from_extension_and_signature() {
         assert_eq!(
             identify_format(Path::new("novel.pdf"), b"%PDF-1.7"),
@@ -1030,7 +1079,7 @@ mod tests {
 
         assert_eq!(title, "Existing Book");
         assert_eq!(bookmark, "bookmark");
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }
