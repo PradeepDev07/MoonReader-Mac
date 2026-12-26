@@ -1,7 +1,9 @@
+import MoonReaderCore
 import SwiftUI
 
 struct RootView: View {
     @State private var selection: NavigationItem? = .library
+    @State private var coreInfo = appInfo()
 
     var body: some View {
         NavigationSplitView {
@@ -23,7 +25,7 @@ struct RootView: View {
             case .collections:
                 EmptyStateView(title: "No collections", systemImage: "square.grid.2x2")
             case .settings:
-                EmptyStateView(title: "Settings", systemImage: "gearshape")
+                CoreInfoView(info: coreInfo)
             }
         }
         .toolbar {
@@ -34,6 +36,30 @@ struct RootView: View {
                 .help("Book import will be implemented in the library milestone.")
             }
         }
+    }
+}
+
+private struct CoreInfoView: View {
+    let info: AppInfo
+
+    var body: some View {
+        Form {
+            Section("Application") {
+                LabeledContent("Name", value: info.name)
+                LabeledContent("Version", value: info.version)
+                LabeledContent("Platform", value: info.platform)
+            }
+
+            Section {
+                Label("Rust core connected", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle("Settings")
     }
 }
 
