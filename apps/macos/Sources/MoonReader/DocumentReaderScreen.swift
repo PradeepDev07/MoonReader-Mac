@@ -13,6 +13,7 @@ struct DocumentReaderScreen: View {
     @State private var hasLoadedPreferences = false
     @State private var showSidebar = false
     @State private var showTypographyPopover = false
+    @State private var showToolsPopover = false
 
     @State private var searchQuery = ""
     @State private var activeSearchTarget: String?
@@ -204,6 +205,29 @@ struct DocumentReaderScreen: View {
                 .formStyle(.grouped)
                 .frame(width: 280)
                 .padding(8)
+            }
+
+            Button {
+                showToolsPopover.toggle()
+            } label: {
+                Label("Tools", systemImage: "speaker.wave.2")
+            }
+            .help("Read aloud, offline dictionary, and translation")
+            .popover(isPresented: $showToolsPopover, arrowEdge: .bottom) {
+                ReadingToolsPopover(
+                    fetchVisibleText: { completion in
+                        bridge.webView?.extractText(
+                            script: "document.body ? document.body.innerText : ''",
+                            completion: completion
+                        )
+                    },
+                    fetchSelection: { completion in
+                        bridge.webView?.extractText(
+                            script: "window.getSelection ? window.getSelection().toString() : ''",
+                            completion: completion
+                        )
+                    }
+                )
             }
         }
         .buttonStyle(.borderless)

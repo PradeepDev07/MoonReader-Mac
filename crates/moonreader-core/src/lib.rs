@@ -35,11 +35,12 @@ pub use pdf_annotations::{
     update_pdf_annotation_note,
 };
 pub use reader::{
-    BookPreferences, EpubSearchMatch, ReaderBookmark, ReaderLayoutMode, ReadingHistoryEntry,
-    ReadingPosition, ReadingStatistics, add_reader_bookmark, delete_reader_bookmark,
-    get_book_preferences, get_reading_position, get_reading_statistics, list_reader_bookmarks,
-    list_recent_reading_history, record_reading_session, save_book_preferences,
-    save_reading_position, search_epub_text,
+    AdvancedReadingStats, BookPreferences, DailyReadingBucket, EpubSearchMatch,
+    FormatReadingBreakdown, ReaderBookmark, ReaderLayoutMode, ReadingHistoryEntry, ReadingPosition,
+    ReadingStatistics, add_reader_bookmark, delete_reader_bookmark,
+    get_advanced_reading_statistics, get_book_preferences, get_reading_position,
+    get_reading_statistics, list_reader_bookmarks, list_recent_reading_history,
+    record_reading_session, save_book_preferences, save_reading_position, search_epub_text,
 };
 
 /// Return immutable application identity and runtime platform information.

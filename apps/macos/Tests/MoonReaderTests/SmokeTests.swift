@@ -96,4 +96,24 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(CBZSpreadHelper.step(from: 0, delta: 1, twoPageMode: true, totalPages: 5), 2)
         XCTAssertEqual(CBZSpreadHelper.step(from: 2, delta: -1, twoPageMode: true, totalPages: 5), 0)
     }
+
+    func testSpeechChunkingDictionaryNormalizationAndOfflineTranslationGate() async {
+        let chunks = SpeechService.chunkText("First sentence. Second sentence. Third sentence.", maxLength: 32)
+        XCTAssertEqual(chunks.count, 2)
+        XCTAssertEqual(OfflineDictionaryService.normalizeTerm("  \"hello,\" "), "hello")
+
+        do {
+            _ = try await TranslationAdapter.translate(
+                text: "Hello",
+                targetLanguage: "es",
+                explicitNetworkEnabled: false,
+                endpointURLString: "https://example.com/translate"
+            )
+            XCTFail("Expected networkDisabled error when explicit network opt-in is false")
+        } catch let error as TranslationAdapterError {
+            XCTAssertEqual(error, .networkDisabled)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
 }

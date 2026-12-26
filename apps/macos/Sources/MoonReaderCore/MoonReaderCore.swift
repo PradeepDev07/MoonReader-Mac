@@ -637,6 +637,72 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 }
 
 
+public struct AdvancedReadingStats: Equatable, Hashable {
+    public var summary: ReadingStatistics
+    public var averageSessionSeconds: UInt64
+    public var longestSessionSeconds: UInt64
+    public var last14Days: [DailyReadingBucket]
+    public var byFormat: [FormatReadingBreakdown]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(summary: ReadingStatistics, averageSessionSeconds: UInt64, longestSessionSeconds: UInt64, last14Days: [DailyReadingBucket], byFormat: [FormatReadingBreakdown]) {
+        self.summary = summary
+        self.averageSessionSeconds = averageSessionSeconds
+        self.longestSessionSeconds = longestSessionSeconds
+        self.last14Days = last14Days
+        self.byFormat = byFormat
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension AdvancedReadingStats: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAdvancedReadingStats: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AdvancedReadingStats {
+        return
+            try AdvancedReadingStats(
+                summary: FfiConverterTypeReadingStatistics.read(from: &buf), 
+                averageSessionSeconds: FfiConverterUInt64.read(from: &buf), 
+                longestSessionSeconds: FfiConverterUInt64.read(from: &buf), 
+                last14Days: FfiConverterSequenceTypeDailyReadingBucket.read(from: &buf), 
+                byFormat: FfiConverterSequenceTypeFormatReadingBreakdown.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AdvancedReadingStats, into buf: inout [UInt8]) {
+        FfiConverterTypeReadingStatistics.write(value.summary, into: &buf)
+        FfiConverterUInt64.write(value.averageSessionSeconds, into: &buf)
+        FfiConverterUInt64.write(value.longestSessionSeconds, into: &buf)
+        FfiConverterSequenceTypeDailyReadingBucket.write(value.last14Days, into: &buf)
+        FfiConverterSequenceTypeFormatReadingBreakdown.write(value.byFormat, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAdvancedReadingStats_lift(_ buf: RustBuffer) throws -> AdvancedReadingStats {
+    return try FfiConverterTypeAdvancedReadingStats.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAdvancedReadingStats_lower(_ value: AdvancedReadingStats) -> RustBuffer {
+    return FfiConverterTypeAdvancedReadingStats.lower(value)
+}
+
+
 /**
  * Static information exposed by the core to the native application.
  */
@@ -1107,6 +1173,64 @@ public func FfiConverterTypeCollectionRecord_lift(_ buf: RustBuffer) throws -> C
 }
 
 
+public struct DailyReadingBucket: Equatable, Hashable {
+    public var dayEpoch: Int64
+    public var totalSeconds: UInt64
+    public var sessions: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(dayEpoch: Int64, totalSeconds: UInt64, sessions: UInt64) {
+        self.dayEpoch = dayEpoch
+        self.totalSeconds = totalSeconds
+        self.sessions = sessions
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DailyReadingBucket: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDailyReadingBucket: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DailyReadingBucket {
+        return
+            try DailyReadingBucket(
+                dayEpoch: FfiConverterInt64.read(from: &buf), 
+                totalSeconds: FfiConverterUInt64.read(from: &buf), 
+                sessions: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DailyReadingBucket, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.dayEpoch, into: &buf)
+        FfiConverterUInt64.write(value.totalSeconds, into: &buf)
+        FfiConverterUInt64.write(value.sessions, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDailyReadingBucket_lift(_ buf: RustBuffer) throws -> DailyReadingBucket {
+    return try FfiConverterTypeDailyReadingBucket.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDailyReadingBucket_lower(_ value: DailyReadingBucket) -> RustBuffer {
+    return FfiConverterTypeDailyReadingBucket.lower(value)
+}
+
+
 /**
  * Parsed EPUB package structure, without extracting or modifying the source archive.
  */
@@ -1409,6 +1533,64 @@ public func FfiConverterTypeEpubSpineItem_lift(_ buf: RustBuffer) throws -> Epub
 #endif
 @Sendable public func FfiConverterTypeEpubSpineItem_lower(_ value: EpubSpineItem) -> RustBuffer {
     return FfiConverterTypeEpubSpineItem.lower(value)
+}
+
+
+public struct FormatReadingBreakdown: Equatable, Hashable {
+    public var format: BookFormat
+    public var booksCount: UInt64
+    public var totalSeconds: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(format: BookFormat, booksCount: UInt64, totalSeconds: UInt64) {
+        self.format = format
+        self.booksCount = booksCount
+        self.totalSeconds = totalSeconds
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FormatReadingBreakdown: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFormatReadingBreakdown: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FormatReadingBreakdown {
+        return
+            try FormatReadingBreakdown(
+                format: FfiConverterTypeBookFormat.read(from: &buf), 
+                booksCount: FfiConverterUInt64.read(from: &buf), 
+                totalSeconds: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FormatReadingBreakdown, into buf: inout [UInt8]) {
+        FfiConverterTypeBookFormat.write(value.format, into: &buf)
+        FfiConverterUInt64.write(value.booksCount, into: &buf)
+        FfiConverterUInt64.write(value.totalSeconds, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFormatReadingBreakdown_lift(_ buf: RustBuffer) throws -> FormatReadingBreakdown {
+    return try FfiConverterTypeFormatReadingBreakdown.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFormatReadingBreakdown_lower(_ value: FormatReadingBreakdown) -> RustBuffer {
+    return FfiConverterTypeFormatReadingBreakdown.lower(value)
 }
 
 
@@ -2798,6 +2980,31 @@ fileprivate struct FfiConverterSequenceTypeCollectionRecord: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeDailyReadingBucket: FfiConverterRustBuffer {
+    typealias SwiftType = [DailyReadingBucket]
+
+    public static func write(_ value: [DailyReadingBucket], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDailyReadingBucket.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DailyReadingBucket] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DailyReadingBucket]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDailyReadingBucket.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeEpubNavigationItem: FfiConverterRustBuffer {
     typealias SwiftType = [EpubNavigationItem]
 
@@ -2865,6 +3072,31 @@ fileprivate struct FfiConverterSequenceTypeEpubSpineItem: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeEpubSpineItem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFormatReadingBreakdown: FfiConverterRustBuffer {
+    typealias SwiftType = [FormatReadingBreakdown]
+
+    public static func write(_ value: [FormatReadingBreakdown], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFormatReadingBreakdown.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FormatReadingBreakdown] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FormatReadingBreakdown]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFormatReadingBreakdown.read(from: &buf))
         }
         return seq
     }
@@ -3377,6 +3609,16 @@ public func deleteReaderBookmark(bookmarkId: String)throws   {try rustCallWithEr
 }
 }
 /**
+ * Compute detailed 14-day activity buckets, session averages, and format breakdown.
+ */
+public func getAdvancedReadingStatistics()throws  -> AdvancedReadingStats  {
+    return try  FfiConverterTypeAdvancedReadingStats_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_get_advanced_reading_statistics(uniffiCallStatus
+    )
+})
+}
+/**
  * Fetch per-book reading preferences, if customized for this book.
  */
 public func getBookPreferences(bookId: String)throws  -> BookPreferences?  {
@@ -3590,6 +3832,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moonreader_core_checksum_func_delete_reader_bookmark() != 29913) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_get_advanced_reading_statistics() != 51419) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moonreader_core_checksum_func_get_book_preferences() != 21662) {

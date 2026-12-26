@@ -326,6 +326,7 @@ struct EPUBReaderScreen: View {
     @State private var showSidebar = true
     @State private var sidebarTab: ReaderSidebarTab = .contents
     @State private var showTypographyPopover = false
+    @State private var showToolsPopover = false
     @State private var hasLoadedPreferences = false
 
     @State private var currentLocation = EPUBLocationSnapshot(
@@ -698,6 +699,29 @@ struct EPUBReaderScreen: View {
             .help("Typography and layout settings")
             .popover(isPresented: $showTypographyPopover, arrowEdge: .bottom) {
                 typographyPopover
+            }
+
+            Button {
+                showToolsPopover.toggle()
+            } label: {
+                Label("Tools", systemImage: "speaker.wave.2")
+            }
+            .help("Read aloud, offline dictionary, and translation")
+            .popover(isPresented: $showToolsPopover, arrowEdge: .bottom) {
+                ReadingToolsPopover(
+                    fetchVisibleText: { completion in
+                        webBridge.webView?.extractText(
+                            script: "document.body ? document.body.innerText : ''",
+                            completion: completion
+                        )
+                    },
+                    fetchSelection: { completion in
+                        webBridge.webView?.extractText(
+                            script: "window.getSelection ? window.getSelection().toString() : ''",
+                            completion: completion
+                        )
+                    }
+                )
             }
         }
         .buttonStyle(.borderless)

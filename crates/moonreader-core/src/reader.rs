@@ -2,7 +2,7 @@
 use crate::CoreError;
 use crate::archive::{ArchiveLimits, inspect_zip_file, read_bounded_entry};
 use crate::library::{
-    BookRecord, inspect_epub, open_default_database, record_from_row, unix_timestamp,
+    BookFormat, BookRecord, inspect_epub, open_default_database, record_from_row, unix_timestamp,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
@@ -718,6 +718,29 @@ pub struct ReadingStatistics {
     pub today_reading_seconds: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DailyReadingBucket {
+    pub day_epoch: i64,
+    pub total_seconds: u64,
+    pub sessions: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FormatReadingBreakdown {
+    pub format: BookFormat,
+    pub books_count: u64,
+    pub total_seconds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AdvancedReadingStats {
+    pub summary: ReadingStatistics,
+    pub average_session_seconds: u64,
+    pub longest_session_seconds: u64,
+    pub last_14_days: Vec<DailyReadingBucket>,
+    pub by_format: Vec<FormatReadingBreakdown>,
+}
+
 pub(crate) fn save_book_preferences_in(
     connection: &Connection,
     prefs: &BookPreferences,
@@ -970,6 +993,104 @@ pub(crate) fn get_reading_statistics_at(
     })
 }
 
+pub(crate) fn get_advanced_reading_statistics_at(
+    connection: &Connection,
+    now_unix: i64,
+) -> Result<AdvancedReadingStats, CoreError> {
+    let summary = get_reading_statistics_at(connection, now_unix)?;
+    let (avg_raw, longest_raw): (f64, i64) = connection
+        .query_row(
+            "SELECT COALESCE(AVG(duration_seconds), 0.0), COALESCE(MAX(duration_seconds), 0)
+             FROM reading_sessions",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+
+    let today_day = now_unix.div_euclid(86_400);
+    let first_day = today_day - 13;
+    let mut day_map: HashMap<i64, (u64, u64)> = HashMap::new();
+    let mut day_stmt = connection
+        .prepare(
+            "SELECT (ended_at / 86400) AS day_idx,
+                    COALESCE(SUM(duration_seconds), 0),
+                    COUNT(*)
+             FROM reading_sessions
+             WHERE ended_at >= ?1
+             GROUP BY day_idx",
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    let day_rows = day_stmt
+        .query_map([first_day * 86_400], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?.max(0) as u64,
+                row.get::<_, i64>(2)?.max(0) as u64,
+            ))
+        })
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    for row in day_rows {
+        let (day_idx, secs, count) = row.map_err(|error| CoreError::Storage(error.to_string()))?;
+        day_map.insert(day_idx, (secs, count));
+    }
+
+    let last_14_days = (first_day..=today_day)
+        .map(|day_idx| {
+            let (total_seconds, sessions) = day_map.get(&day_idx).copied().unwrap_or((0, 0));
+            DailyReadingBucket {
+                day_epoch: day_idx * 86_400,
+                total_seconds,
+                sessions,
+            }
+        })
+        .collect();
+
+    let mut fmt_stmt = connection
+        .prepare(
+            "SELECT b.format, COUNT(DISTINCT b.id), COALESCE(SUM(rs.duration_seconds), 0)
+             FROM books b
+             LEFT JOIN reading_sessions rs ON rs.book_id = b.id
+             GROUP BY b.format
+             ORDER BY COALESCE(SUM(rs.duration_seconds), 0) DESC, COUNT(DISTINCT b.id) DESC",
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    let fmt_rows = fmt_stmt
+        .query_map([], |row| {
+            let fmt_raw: String = row.get(0)?;
+            let format = BookFormat::from_str(&fmt_raw).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?;
+            Ok(FormatReadingBreakdown {
+                format,
+                books_count: row.get::<_, i64>(1)?.max(0) as u64,
+                total_seconds: row.get::<_, i64>(2)?.max(0) as u64,
+            })
+        })
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    let by_format = fmt_rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+
+    Ok(AdvancedReadingStats {
+        summary,
+        average_session_seconds: avg_raw.max(0.0).round() as u64,
+        longest_session_seconds: longest_raw.max(0) as u64,
+        last_14_days,
+        by_format,
+    })
+}
+
+/// Compute detailed 14-day activity buckets, session averages, and format breakdown.
+#[uniffi::export]
+pub fn get_advanced_reading_statistics() -> Result<AdvancedReadingStats, CoreError> {
+    let connection = open_default_database()?;
+    get_advanced_reading_statistics_at(&connection, unix_timestamp())
+}
+
 /// Save per-book typography, theme, and layout preferences.
 #[uniffi::export]
 pub fn save_book_preferences(prefs: BookPreferences) -> Result<BookPreferences, CoreError> {
@@ -1031,10 +1152,10 @@ pub fn search_epub_text(
 mod tests {
     use super::{
         BookPreferences, ReaderLayoutMode, add_reader_bookmark_in, delete_reader_bookmark_in,
-        extract_plain_text, get_book_preferences_in, get_reading_position_in,
-        get_reading_statistics_at, list_reader_bookmarks_in, list_recent_reading_history_in,
-        record_reading_session_in, save_book_preferences_in, save_reading_position_in,
-        search_epub_in,
+        extract_plain_text, get_advanced_reading_statistics_at, get_book_preferences_in,
+        get_reading_position_in, get_reading_statistics_at, list_reader_bookmarks_in,
+        list_recent_reading_history_in, record_reading_session_in, save_book_preferences_in,
+        save_reading_position_in, search_epub_in,
     };
     use crate::library::open_database;
     use std::io::Write;
@@ -1230,6 +1351,14 @@ mod tests {
         assert_eq!(stats.books_completed, 1);
         assert_eq!(stats.active_days_streak, 3);
         assert_eq!(stats.today_reading_seconds, 450);
+
+        let advanced = get_advanced_reading_statistics_at(&connection, day12 + 1000).unwrap();
+        assert_eq!(advanced.last_14_days.len(), 14);
+        assert_eq!(advanced.last_14_days[13].total_seconds, 450);
+        assert_eq!(advanced.longest_session_seconds, 600);
+        assert_eq!(advanced.average_session_seconds, 450);
+        assert_eq!(advanced.by_format.len(), 1);
+        assert_eq!(advanced.by_format[0].books_count, 2);
 
         drop(connection);
         let _ = std::fs::remove_file(db_path);

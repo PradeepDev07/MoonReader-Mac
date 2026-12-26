@@ -39,7 +39,7 @@ impl BookFormat {
         }
     }
 
-    fn from_str(value: &str) -> Result<Self, CoreError> {
+    pub(crate) fn from_str(value: &str) -> Result<Self, CoreError> {
         match value {
             "epub" => Ok(Self::Epub),
             "pdf" => Ok(Self::Pdf),

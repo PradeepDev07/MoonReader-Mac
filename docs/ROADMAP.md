@@ -46,17 +46,17 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] Annotation persistence and export tests (Markdown and JSON export/import round-trip tests in Rust + annotated PDF copy save; Rust and Swift CI passed)
 
 ## 0.6 Additional formats
-- [~] TXT, HTML and Markdown rendering (bounded UTF-8/UTF-16 decoding, sanitized HTML, Markdown-to-HTML with TOC and DocumentReaderScreen; Rust tests and Swift build passed, CI pending)
-- [~] CBZ (bounded ZIP validation, natural page sorting, on-demand page streaming and CBZReaderScreen; Rust tests and Swift build passed, CI pending)
-- [~] FB2 (roxmltree parser with embedded image data URIs, author/title metadata and section TOC; Rust tests and Swift build passed, CI pending)
-- [~] RTF, DOCX and ODT (pure-Rust RTF parser and ZIP/XML WordprocessingML & OpenDocument renderers; Rust tests and Swift build passed, CI pending)
-- [~] CBR, MOBI, AZW3 and DjVu feasibility/license review (documented in docs/FORMATS.md; CI pending)
+- [x] TXT, HTML and Markdown rendering (bounded UTF-8/UTF-16 decoding, sanitized HTML, Markdown-to-HTML with TOC and DocumentReaderScreen; Rust and Swift CI passed)
+- [x] CBZ (bounded ZIP validation, natural page sorting, on-demand page streaming and CBZReaderScreen; Rust and Swift CI passed)
+- [x] FB2 (roxmltree parser with embedded image data URIs, author/title metadata and section TOC; Rust and Swift CI passed)
+- [x] RTF, DOCX and ODT (pure-Rust RTF parser and ZIP/XML WordprocessingML & OpenDocument renderers; Rust and Swift CI passed)
+- [x] CBR, MOBI, AZW3 and DjVu feasibility/license review (documented in docs/FORMATS.md; Rust and Swift CI passed)
 
 ## 0.7 Reading tools
-- [ ] macOS text-to-speech
-- [ ] Offline dictionary
-- [ ] Translation adapter (optional; network use must be explicit)
-- [ ] Advanced reading statistics
+- [~] macOS text-to-speech (AVSpeechSynthesizer chunked reader with pause/resume, rate, and voice selection; Swift build passed, CI pending)
+- [~] Offline dictionary (CoreServices DCSCopyTextDefinition lookup integrated across EPUB, PDF, and Document readers; Swift build passed, CI pending)
+- [~] Translation adapter (optional; network use must be explicit) (opt-in TranslationAdapter gated by Settings toggle and explicit user action; Swift build passed, CI pending)
+- [~] Advanced reading statistics (14-day activity buckets, session averages/longest, format breakdown in SQLite and UI; Rust tests and Swift build passed, CI pending)
 
 ## 0.8 Library tools
 - [ ] Duplicate detection improvements and merge UI

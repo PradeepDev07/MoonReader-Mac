@@ -74,6 +74,7 @@ struct PDFReaderScreen: View {
     @State private var editingAnnotation: PdfAnnotationRecord?
     @State private var editingNoteText = ""
     @State private var isNoteSheetPresented = false
+    @State private var showToolsPopover = false
 
     @State private var sessionStartedAt = Date()
     @StateObject private var bridge = PDFViewBridge()
@@ -258,6 +259,23 @@ struct PDFReaderScreen: View {
                 Image(systemName: "plus.magnifyingglass")
             }
             .keyboardShortcut("=", modifiers: [.command])
+
+            Button {
+                showToolsPopover.toggle()
+            } label: {
+                Label("Tools", systemImage: "speaker.wave.2")
+            }
+            .help("Read aloud, offline dictionary, and translation")
+            .popover(isPresented: $showToolsPopover, arrowEdge: .bottom) {
+                ReadingToolsPopover(
+                    fetchVisibleText: { completion in
+                        completion(bridge.pdfView?.currentPage?.string ?? "")
+                    },
+                    fetchSelection: { completion in
+                        completion(bridge.pdfView?.currentSelection?.string ?? "")
+                    }
+                )
+            }
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 12)

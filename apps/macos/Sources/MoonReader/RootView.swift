@@ -30,6 +30,7 @@ struct RootView: View {
     @State private var isReaderPresented = false
     @State private var readingHistory: [ReadingHistoryEntry] = []
     @State private var readingStats: ReadingStatistics?
+    @State private var advancedStats: AdvancedReadingStats?
 
     var body: some View {
         NavigationSplitView {
@@ -211,6 +212,11 @@ struct RootView: View {
                 }
                 .padding(.horizontal)
                 .padding(.top)
+            }
+
+            if let advancedStats {
+                AdvancedStatsPanel(stats: advancedStats)
+                    .padding(.horizontal)
             }
 
             if readingHistory.isEmpty {
@@ -598,6 +604,7 @@ struct RootView: View {
             tags = try listTags()
             readingHistory = (try? listRecentReadingHistory(limit: 50)) ?? []
             readingStats = try? getReadingStatistics()
+            advancedStats = try? getAdvancedReadingStatistics()
             restoreSecurityScopedAccess(for: books)
         } catch {
             errorMessage = String(describing: error)
@@ -741,8 +748,48 @@ private struct BookCoverView: View {
     }
 }
 
+private struct AdvancedStatsPanel: View {
+    let stats: AdvancedReadingStats
+
+    private var maxDailySeconds: UInt64 {
+        max(1, stats.last14Days.map(\.totalSeconds).max() ?? 1)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 16) {
+                Text("Avg session: \(MoonReaderFormatters.readingDuration(seconds: stats.averageSessionSeconds))")
+                Text("Longest: \(MoonReaderFormatters.readingDuration(seconds: stats.longestSessionSeconds))")
+                Text("Completed: \(stats.summary.booksCompleted)")
+                Spacer()
+                ForEach(stats.byFormat.prefix(4), id: \.format) { item in
+                    Text("\(item.format.displayName): \(item.booksCount)")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption)
+
+            HStack(alignment: .bottom, spacing: 6) {
+                ForEach(stats.last14Days, id: \.dayEpoch) { bucket in
+                    let height = max(4, CGFloat(bucket.totalSeconds) / CGFloat(maxDailySeconds) * 44)
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(bucket.totalSeconds > 0 ? Color.accentColor : Color.secondary.opacity(0.2))
+                        .frame(height: height)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityLabel("Reading \(MoonReaderFormatters.readingDuration(seconds: bucket.totalSeconds))")
+                }
+            }
+            .frame(height: 48, alignment: .bottom)
+        }
+        .padding(12)
+        .background(.quaternary.opacity(0.35))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
 private struct CoreInfoView: View {
     let info: AppInfo
+    @StateObject private var translationSettings = TranslationSettingsStore()
 
     var body: some View {
         Form {
@@ -752,6 +799,20 @@ private struct CoreInfoView: View {
                 LabeledContent("Platform", value: info.platform)
             }
 
+            Section("Optional Translation Network") {
+                Toggle(
+                    "Allow explicit translation requests",
+                    isOn: $translationSettings.isExplicitNetworkEnabled
+                )
+                TextField(
+                    "Translation endpoint URL (e.g. http://localhost:5000/translate)",
+                    text: $translationSettings.endpointURLString
+                )
+                Text("Disabled by default. Reading, search, and macOS Dictionary lookup remain 100% offline.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section {
                 Label("Rust core connected", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
@@ -759,7 +820,7 @@ private struct CoreInfoView: View {
         }
         .formStyle(.grouped)
         .padding()
-        .frame(maxWidth: 520)
+        .frame(maxWidth: 560)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Settings")
     }
