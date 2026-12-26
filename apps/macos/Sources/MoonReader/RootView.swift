@@ -8,6 +8,8 @@ struct RootView: View {
     @State private var coreInfo = appInfo()
     @State private var books: [BookRecord] = []
     @State private var collections: [CollectionRecord] = []
+    @State private var collectionBooks: [BookRecord] = []
+    @State private var selectedCollection: CollectionRecord?
     @State private var newCollectionName = ""
     @State private var scopedURLs: [String: URL] = [:]
     @State private var errorMessage: String?
@@ -77,6 +79,17 @@ struct RootView: View {
                 }
                 .padding(.vertical, 4)
                 .contextMenu {
+                    Menu("Add to Collection") {
+                        if collections.isEmpty {
+                            Text("Create a collection first")
+                        } else {
+                            ForEach(collections, id: \.id) { collection in
+                                Button(collection.name) {
+                                    add(book, to: collection)
+                                }
+                            }
+                        }
+                    }
                     Button("Remove from Library", role: .destructive) {
                         removeBook(book)
                     }
@@ -90,6 +103,15 @@ struct RootView: View {
     private var collectionsContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
+                if selectedCollection != nil {
+                    Button {
+                        selectedCollection = nil
+                        collectionBooks = []
+                    } label: {
+                        Label("All Collections", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.borderless)
+                }
                 TextField("New collection name", text: $newCollectionName)
                     .textFieldStyle(.roundedBorder)
                 Button("Create") {
@@ -97,7 +119,39 @@ struct RootView: View {
                 }
                 .disabled(newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            if collections.isEmpty {
+            if let selectedCollection {
+                if collectionBooks.isEmpty {
+                    EmptyStateView(
+                        title: "This collection is empty",
+                        systemImage: "books.vertical",
+                        message: "Add books from the Library using each book's context menu."
+                    )
+                } else {
+                    List(collectionBooks, id: \.id) { book in
+                        HStack {
+                            Image(systemName: symbol(for: book.format))
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading) {
+                                Text(book.title).font(.headline)
+                                Text(book.format.displayName)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .contextMenu {
+                            Button("Remove from Collection", role: .destructive) {
+                                do {
+                                    try removeBookFromCollection(bookId: book.id, collectionId: selectedCollection.id)
+                                    refreshSelectedCollection()
+                                } catch {
+                                    errorMessage = "Could not remove book from collection: \\(error)"
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.inset)
+                }
+            } else if collections.isEmpty {
                 EmptyStateView(
                     title: "No collections yet",
                     systemImage: "square.grid.2x2",
@@ -105,14 +159,40 @@ struct RootView: View {
                 )
             } else {
                 List(collections, id: \.id) { collection in
-                    Label(collection.name, systemImage: "folder")
+                    Button {
+                        selectedCollection = collection
+                        refreshSelectedCollection()
+                    } label: {
+                        Label(collection.name, systemImage: "folder")
+                    }
+                    .buttonStyle(.plain)
                 }
                 .listStyle(.inset)
             }
             Spacer()
         }
         .padding()
-        .navigationTitle("Collections")
+        .navigationTitle(selectedCollection?.name ?? "Collections")
+    }
+
+    private func add(_ book: BookRecord, to collection: CollectionRecord) {
+        do {
+            try addBookToCollection(bookId: book.id, collectionId: collection.id)
+            if selectedCollection?.id == collection.id {
+                refreshSelectedCollection()
+            }
+        } catch {
+            errorMessage = "Could not add book to collection: \\(error)"
+        }
+    }
+
+    private func refreshSelectedCollection() {
+        guard let selectedCollection else { return }
+        do {
+            collectionBooks = try listBooksInCollection(collectionId: selectedCollection.id)
+        } catch {
+            errorMessage = "Could not load collection: \\(error)"
+        }
     }
 
     private func createCollectionFromInput() {
