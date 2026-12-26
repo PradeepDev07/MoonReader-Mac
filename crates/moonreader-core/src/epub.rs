@@ -72,9 +72,9 @@ pub fn read_epub_resource(
         ));
     }
 
-    let entry = archive.by_name(&member_path).map_err(|_| {
-        CoreError::Document(format!("EPUB resource not found: {member_path}"))
-    })?;
+    let entry = archive
+        .by_name(&member_path)
+        .map_err(|_| CoreError::Document(format!("EPUB resource not found: {member_path}")))?;
     if entry.is_dir()
         || entry.size() == 0
         || entry.size() > MAX_RESOURCE_BYTES
@@ -111,10 +111,8 @@ mod tests {
 
     #[test]
     fn reads_allowlisted_resource_with_mime_type() {
-        let path = std::env::temp_dir().join(format!(
-            "moonreader-resource-{}.epub",
-            uuid::Uuid::new_v4()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("moonreader-resource-{}.epub", uuid::Uuid::new_v4()));
         let file = std::fs::File::create(&path).unwrap();
         let mut archive = zip::ZipWriter::new(file);
         archive
@@ -138,7 +136,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(chapter.media_type, "application/xhtml+xml");
-        assert!(String::from_utf8(chapter.bytes).unwrap().contains("Chapter"));
+        assert!(
+            String::from_utf8(chapter.bytes)
+                .unwrap()
+                .contains("Chapter")
+        );
 
         let _ = std::fs::remove_file(path);
     }
@@ -161,12 +163,8 @@ mod tests {
         archive.finish().unwrap();
         let path_string = path.to_string_lossy().into_owned();
 
-        assert!(
-            read_epub_resource(path_string.clone(), "../secret.xhtml".to_owned()).is_err()
-        );
-        assert!(
-            read_epub_resource(path_string.clone(), "OPS/script.js".to_owned()).is_err()
-        );
+        assert!(read_epub_resource(path_string.clone(), "../secret.xhtml".to_owned()).is_err());
+        assert!(read_epub_resource(path_string.clone(), "OPS/script.js".to_owned()).is_err());
         assert!(read_epub_resource(path_string, "OPS/missing.xhtml".to_owned()).is_err());
         let _ = std::fs::remove_file(path);
     }
