@@ -244,7 +244,7 @@ struct DocumentReaderScreen: View {
                     .padding()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(rendered.sections, id: \.href) { section in
+                List(Array(rendered.sections.enumerated()), id: \.offset) { _, section in
                     Button {
                         restoreAnchorID = String(section.href.dropFirst())
                     } label: {

@@ -4,6 +4,11 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct ReaderSession: Identifiable {
+    let id: String
+    let book: BookRecord
+}
+
 struct RootView: View {
     @State private var selection: NavigationItem? = .library
     @State private var coreInfo = appInfo()
@@ -26,8 +31,7 @@ struct RootView: View {
     @State private var importTotal = 0
     @State private var currentImportDetail = ""
     @State private var importCancellation: ImportCancellation?
-    @State private var selectedBookForReading: BookRecord?
-    @State private var isReaderPresented = false
+    @State private var activeReaderSession: ReaderSession?
     @State private var readingHistory: [ReadingHistoryEntry] = []
     @State private var readingStats: ReadingStatistics?
     @State private var advancedStats: AdvancedReadingStats?
@@ -93,21 +97,21 @@ struct RootView: View {
         .sheet(isPresented: $isSmartCollectionEditorPresented) {
             SmartCollectionEditorSheet(tags: tags, onCreated: refreshLibrary)
         }
-        .sheet(isPresented: $isReaderPresented, onDismiss: refreshLibrary) {
-            if let book = selectedBookForReading {
-                NavigationStack {
-                    switch book.format {
-                    case .epub:
-                        EPUBReaderScreen(book: book)
-                    case .pdf:
-                        PDFReaderScreen(book: book)
-                    case .cbz:
-                        CBZReaderScreen(book: book)
-                    case .text, .markdown, .html, .fb2, .rtf, .docx, .odt:
-                        DocumentReaderScreen(book: book)
-                    }
+        .sheet(item: $activeReaderSession, onDismiss: refreshLibrary) { session in
+            let book = session.book
+            NavigationStack {
+                switch book.format {
+                case .epub:
+                    EPUBReaderScreen(book: book)
+                case .pdf:
+                    PDFReaderScreen(book: book)
+                case .cbz:
+                    CBZReaderScreen(book: book)
+                case .text, .markdown, .html, .fb2, .rtf, .docx, .odt:
+                    DocumentReaderScreen(book: book)
                 }
             }
+            .frame(minWidth: 920, idealWidth: 1120, minHeight: 620, idealHeight: 760)
         }
         .safeAreaInset(edge: .bottom) {
             if isImporting {
@@ -176,20 +180,23 @@ struct RootView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
+                            Button("Read") {
+                                openBook(book)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("\(book.title), \(book.format.displayName)")
-                        .accessibilityHint("Double-click to open reader, or open context menu for actions.")
+                        .accessibilityHint("Double-click or press Read to open reader, or open context menu for actions.")
                         .onTapGesture(count: 2) {
-                            selectedBookForReading = book
-                            isReaderPresented = true
+                            openBook(book)
                         }
                         .contextMenu {
                             Button("Read") {
-                                selectedBookForReading = book
-                                isReaderPresented = true
+                                openBook(book)
                             }
                             Menu("Add to Collection") {
                                 if collections.isEmpty {
@@ -281,8 +288,7 @@ struct RootView: View {
                         }
                         Spacer()
                         Button("Continue") {
-                            selectedBookForReading = entry.book
-                            isReaderPresented = true
+                            openBook(entry.book)
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
@@ -437,11 +443,15 @@ struct RootView: View {
                             Text(book.title).font(.headline)
                             Spacer()
                             Text(book.format.displayName).font(.caption).foregroundStyle(.secondary)
+                            Button("Read") {
+                                openBook(book)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) {
-                            selectedBookForReading = book
-                            isReaderPresented = true
+                            openBook(book)
                         }
                     }
                     .listStyle(.inset)
@@ -464,8 +474,21 @@ struct RootView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
+                            Spacer()
+                            Button("Read") {
+                                openBook(book)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            openBook(book)
                         }
                         .contextMenu {
+                            Button("Read") {
+                                openBook(book)
+                            }
                             Button("Remove from Collection", role: .destructive) {
                                 do {
                                     try removeBookFromCollection(bookId: book.id, collectionId: selectedCollection.id)
@@ -519,6 +542,13 @@ struct RootView: View {
         }
         .padding()
         .navigationTitle(selectedCollection?.name ?? "Collections")
+    }
+
+    private func openBook(_ book: BookRecord) {
+        activeReaderSession = ReaderSession(
+            id: "\(book.id)-\(UUID().uuidString)",
+            book: book
+        )
     }
 
     private func add(_ book: BookRecord, to collection: CollectionRecord) {

@@ -140,4 +140,24 @@ final class SmokeTests: XCTestCase {
             XCTAssertFalse(item.symbol.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
+
+    func testReaderSessionCapturesBookIdentity() {
+        let book = BookRecord(
+            id: "book-99",
+            title: "Sample Novel",
+            author: "Author",
+            format: .epub,
+            filePath: "/tmp/sample.epub",
+            fileSize: 1024,
+            contentHash: "abc",
+            coverPath: nil,
+            publisher: nil,
+            description: nil,
+            importedAt: 1
+        )
+        let session = ReaderSession(id: book.id, book: book)
+        XCTAssertEqual(session.id, "book-99")
+        XCTAssertEqual(session.book.title, "Sample Novel")
+        XCTAssertEqual(session.book.format, .epub)
+    }
 }

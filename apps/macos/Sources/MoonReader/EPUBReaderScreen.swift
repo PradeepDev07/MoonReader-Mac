@@ -472,7 +472,7 @@ struct EPUBReaderScreen: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List(contents.navigation, id: \.href) { item in
+                    List(Array(contents.navigation.enumerated()), id: \.offset) { _, item in
                         Button {
                             navigateToChapter(item.href, target: nil)
                         } label: {
@@ -793,39 +793,51 @@ struct EPUBReaderScreen: View {
     }
 
     private func loadPackage() {
-        do {
-            if let prefs = try? getBookPreferences(bookId: book.id) {
-                appearance = EPUBReaderAppearance(corePreferences: prefs)
-            }
-            hasLoadedPreferences = true
+        let bookID = book.id
+        let filePath = book.filePath
 
-            let package = try inspectEpub(filePath: book.filePath)
-            contents = package
-            bookmarks = (try? listReaderBookmarks(bookId: book.id)) ?? []
+        if let prefs = try? getBookPreferences(bookId: bookID) {
+            appearance = EPUBReaderAppearance(corePreferences: prefs)
+        }
+        hasLoadedPreferences = true
 
-            if let saved = try? getReadingPosition(bookId: book.id),
-               package.readingOrder.contains(where: { $0.href == saved.chapterHref }) {
-                selectedHref = saved.chapterHref
-                let snapshot = EPUBLocationSnapshot(
-                    anchor: saved.anchor,
-                    quote: saved.quote,
-                    scrollFraction: saved.scrollFraction
-                )
-                currentLocation = snapshot
-                restoreTarget = .position(
-                    anchor: saved.anchor,
-                    quote: saved.quote,
-                    scrollFraction: saved.scrollFraction
-                )
-            } else {
-                selectedHref = package.readingOrder.first?.href
-            }
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let package = try inspectEpub(filePath: filePath)
+                let savedBookmarks = (try? listReaderBookmarks(bookId: bookID)) ?? []
+                let savedPosition = try? getReadingPosition(bookId: bookID)
 
-            if selectedHref == nil {
-                errorMessage = "This EPUB does not contain a readable chapter."
+                DispatchQueue.main.async {
+                    contents = package
+                    bookmarks = savedBookmarks
+
+                    if let saved = savedPosition,
+                       package.readingOrder.contains(where: { $0.href == saved.chapterHref }) {
+                        selectedHref = saved.chapterHref
+                        let snapshot = EPUBLocationSnapshot(
+                            anchor: saved.anchor,
+                            quote: saved.quote,
+                            scrollFraction: saved.scrollFraction
+                        )
+                        currentLocation = snapshot
+                        restoreTarget = .position(
+                            anchor: saved.anchor,
+                            quote: saved.quote,
+                            scrollFraction: saved.scrollFraction
+                        )
+                    } else {
+                        selectedHref = package.readingOrder.first?.href
+                    }
+
+                    if selectedHref == nil {
+                        errorMessage = "This EPUB does not contain a readable chapter."
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    errorMessage = String(describing: error)
+                }
             }
-        } catch {
-            errorMessage = String(describing: error)
         }
     }
 
