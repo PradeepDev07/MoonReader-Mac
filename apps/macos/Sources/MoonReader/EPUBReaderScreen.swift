@@ -13,12 +13,15 @@ struct EPUBReaderScreen: View {
             if let contents, let selectedHref {
                 HStack(spacing: 0) {
                     if !contents.navigation.isEmpty {
-                        List(contents.navigation, id: \.href, selection: Binding(
-                            get: { selectedHref },
-                            set: { selectedHref = $0 }
-                        )) { item in
-                            Text(item.title)
-                                .tag(item.href)
+                        List(contents.navigation, id: \.href) { item in
+                            Button {
+                                selectedHref = item.href
+                            } label: {
+                                Text(item.title)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                         }
                         .frame(minWidth: 190, idealWidth: 230, maxWidth: 280)
                     }
