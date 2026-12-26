@@ -424,9 +424,10 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         .find(|node| node.is_element() && node.tag_name().name() == "manifest")
         .ok_or_else(|| CoreError::Document("EPUB manifest is missing".to_owned()))?;
     let mut manifest_items = Vec::new();
-    for item in manifest.children().filter(|node| {
-        node.is_element() && node.tag_name().name() == "item"
-    }) {
+    for item in manifest
+        .children()
+        .filter(|node| node.is_element() && node.tag_name().name() == "item")
+    {
         let (Some(id), Some(href), Some(media_type)) = (
             item.attribute("id"),
             item.attribute("href"),
@@ -449,9 +450,10 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         .find(|node| node.is_element() && node.tag_name().name() == "spine")
         .ok_or_else(|| CoreError::Document("EPUB spine is missing".to_owned()))?;
     let mut reading_order = Vec::new();
-    for itemref in spine.children().filter(|node| {
-        node.is_element() && node.tag_name().name() == "itemref"
-    }) {
+    for itemref in spine
+        .children()
+        .filter(|node| node.is_element() && node.tag_name().name() == "itemref")
+    {
         let Some(idref) = itemref.attribute("idref") else {
             continue;
         };
@@ -460,13 +462,17 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         else {
             continue;
         };
-        let entry = archive.by_name(href).map_err(|_| {
-            CoreError::Document(format!("EPUB spine resource is missing: {href}"))
-        })?;
+        let entry = archive
+            .by_name(href)
+            .map_err(|_| CoreError::Document(format!("EPUB spine resource is missing: {href}")))?;
         if entry.is_dir()
-            || entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000)
+            || entry
+                .unix_mode()
+                .is_some_and(|mode| mode & 0o170000 == 0o120000)
         {
-            return Err(CoreError::Document(format!("unsafe EPUB spine resource: {href}")));
+            return Err(CoreError::Document(format!(
+                "unsafe EPUB spine resource: {href}"
+            )));
         }
         reading_order.push(EpubSpineItem {
             href: href.clone(),
@@ -478,7 +484,9 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
     let nav_path = manifest_items
         .iter()
         .find(|(_, _, _, properties)| {
-            properties.split_whitespace().any(|property| property == "nav")
+            properties
+                .split_whitespace()
+                .any(|property| property == "nav")
         })
         .map(|(_, href, _, _)| href.clone());
     let ncx_path = manifest_items
@@ -491,9 +499,10 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         let nav_xml = read_epub_xml(&mut archive, &nav_path)?;
         let nav_doc = roxmltree::Document::parse(&nav_xml)
             .map_err(|error| CoreError::Document(format!("invalid EPUB navigation: {error}")))?;
-        for anchor in nav_doc.descendants().filter(|node| {
-            node.is_element() && node.tag_name().name() == "a"
-        }) {
+        for anchor in nav_doc
+            .descendants()
+            .filter(|node| node.is_element() && node.tag_name().name() == "a")
+        {
             let Some(raw_href) = anchor.attribute("href") else {
                 continue;
             };
@@ -513,9 +522,10 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         let ncx_xml = read_epub_xml(&mut archive, &ncx_path)?;
         let ncx_doc = roxmltree::Document::parse(&ncx_xml)
             .map_err(|error| CoreError::Document(format!("invalid EPUB NCX: {error}")))?;
-        for point in ncx_doc.descendants().filter(|node| {
-            node.is_element() && node.tag_name().name() == "navPoint"
-        }) {
+        for point in ncx_doc
+            .descendants()
+            .filter(|node| node.is_element() && node.tag_name().name() == "navPoint")
+        {
             let title = point
                 .descendants()
                 .find(|node| node.is_element() && node.tag_name().name() == "text")
