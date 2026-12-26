@@ -531,7 +531,9 @@ fn remove_managed_cover(book_id: &str, cover_path: Option<&str>) -> Result<(), C
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(CoreError::Storage(format!("cannot remove cover image: {error}"))),
+        Err(error) => Err(CoreError::Storage(format!(
+            "cannot remove cover image: {error}"
+        ))),
     }
 }
 
