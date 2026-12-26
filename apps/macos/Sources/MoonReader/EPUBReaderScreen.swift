@@ -73,7 +73,6 @@ private struct EPUBWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.preferences.javaScriptEnabled = false
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.setURLSchemeHandler(
             EPUBResourceSchemeHandler(filePath: filePath),
@@ -81,7 +80,7 @@ private struct EPUBWebView: NSViewRepresentable {
         )
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
-        webView.setValue(false, forKey: "drawsBackground")
+        webView.underPageBackgroundColor = .clear
         return webView
     }
 
@@ -115,6 +114,8 @@ private struct EPUBWebView: NSViewRepresentable {
 
 private final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     private let filePath: String
+    private let taskLock = NSLock()
+    private var activeTasks = Set<ObjectIdentifier>()
 
     init(filePath: String) {
         self.filePath = filePath
@@ -132,6 +133,11 @@ private final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
             urlSchemeTask.didFailWithError(EPUBResourceError.invalidURL)
             return
         }
+
+        let taskID = ObjectIdentifier(urlSchemeTask)
+        taskLock.lock()
+        activeTasks.insert(taskID)
+        taskLock.unlock()
 
         let pathComponents = encodedPath
             .split(separator: "/", omittingEmptySubsequences: true)
@@ -155,12 +161,14 @@ private final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
                     ]
                 )!
                 DispatchQueue.main.async {
+                    guard self.finishTask(taskID) else { return }
                     urlSchemeTask.didReceive(response)
                     urlSchemeTask.didReceive(Data(resource.bytes))
                     urlSchemeTask.didFinish()
                 }
             } catch {
                 DispatchQueue.main.async {
+                    guard self.finishTask(taskID) else { return }
                     urlSchemeTask.didFailWithError(error)
                 }
             }
@@ -168,8 +176,15 @@ private final class EPUBResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
-        // Resource reads are bounded and finish independently; WebKit discards
-        // responses for requests it has cancelled.
+        taskLock.lock()
+        activeTasks.remove(ObjectIdentifier(urlSchemeTask))
+        taskLock.unlock()
+    }
+
+    private func finishTask(_ taskID: ObjectIdentifier) -> Bool {
+        taskLock.lock()
+        defer { taskLock.unlock() }
+        return activeTasks.remove(taskID) != nil
     }
 }
 
