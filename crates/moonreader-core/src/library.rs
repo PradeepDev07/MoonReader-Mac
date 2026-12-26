@@ -1,6 +1,6 @@
 //! Local library catalog and safe file identification.
 use crate::error::CoreError;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -34,7 +34,9 @@ impl BookFormat {
             "txt" => Ok(Self::Text),
             "md" => Ok(Self::Markdown),
             "html" => Ok(Self::Html),
-            other => Err(CoreError::Storage(format!("unknown stored format: {other}"))),
+            other => Err(CoreError::Storage(format!(
+                "unknown stored format: {other}"
+            ))),
         }
     }
 }
@@ -63,11 +65,10 @@ fn database_path() -> Result<PathBuf, CoreError> {
 
 fn open_database(path: &Path) -> Result<Connection, CoreError> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        std::fs::create_dir_all(parent).map_err(|error| CoreError::Storage(error.to_string()))?;
     }
-    let connection = Connection::open(path)
-        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    let connection =
+        Connection::open(path).map_err(|error| CoreError::Storage(error.to_string()))?;
     connection
         .execute_batch(
             "PRAGMA foreign_keys = ON;
@@ -115,11 +116,15 @@ fn identify_format(path: &Path, header: &[u8]) -> Result<BookFormat, CoreError> 
 
     match extension.as_str() {
         "pdf" if header.starts_with(b"%PDF-") => Ok(BookFormat::Pdf),
-        "pdf" => Err(CoreError::Document("file does not have a valid PDF header".to_owned())),
+        "pdf" => Err(CoreError::Document(
+            "file does not have a valid PDF header".to_owned(),
+        )),
         "epub" if header.starts_with(b"PK\x03\x04") || header.starts_with(b"PK\x05\x06") => {
             Ok(BookFormat::Epub)
         }
-        "epub" => Err(CoreError::Document("file does not look like an EPUB ZIP archive".to_owned())),
+        "epub" => Err(CoreError::Document(
+            "file does not look like an EPUB ZIP archive".to_owned(),
+        )),
         "txt" => Ok(BookFormat::Text),
         "md" | "markdown" => Ok(BookFormat::Markdown),
         "html" | "htm" => Ok(BookFormat::Html),
@@ -130,11 +135,7 @@ fn identify_format(path: &Path, header: &[u8]) -> Result<BookFormat, CoreError> 
 fn record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
     let format: String = row.get(2)?;
     let format = BookFormat::from_str(&format).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(
-            2,
-            rusqlite::types::Type::Text,
-            Box::new(error),
-        )
+        rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error))
     })?;
     Ok(BookRecord {
         id: row.get(0)?,
@@ -147,17 +148,19 @@ fn record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
     })
 }
 
-const BOOK_COLUMNS: &str =
-    "id, title, format, file_path, file_size, content_hash, imported_at";
+const BOOK_COLUMNS: &str = "id, title, format, file_path, file_size, content_hash, imported_at";
 
 /// Add an existing local book to the catalog. The original file is never modified or copied.
 #[uniffi::export]
 pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
     let path = PathBuf::from(&file_path);
-    let metadata = std::fs::metadata(&path)
-        .map_err(|error| CoreError::InvalidInput(format!("cannot access selected file: {error}")))?;
+    let metadata = std::fs::metadata(&path).map_err(|error| {
+        CoreError::InvalidInput(format!("cannot access selected file: {error}"))
+    })?;
     if !metadata.is_file() {
-        return Err(CoreError::InvalidInput("selected path is not a regular file".to_owned()));
+        return Err(CoreError::InvalidInput(
+            "selected path is not a regular file".to_owned(),
+        ));
     }
 
     let mut file = File::open(&path)
@@ -170,8 +173,8 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
     drop(file);
 
     let mut hasher = blake3::Hasher::new();
-    let mut file = File::open(&path)
-        .map_err(|error| CoreError::InvalidInput(error.to_string()))?;
+    let mut file =
+        File::open(&path).map_err(|error| CoreError::InvalidInput(error.to_string()))?;
     let mut buffer = [0_u8; 64 * 1024];
     loop {
         let count = file
@@ -183,8 +186,8 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
         hasher.update(&buffer[..count]);
     }
     let content_hash = hasher.finalize().to_hex().to_string();
-    let canonical_path = std::fs::canonicalize(&path)
-        .map_err(|error| CoreError::InvalidInput(error.to_string()))?;
+    let canonical_path =
+        std::fs::canonicalize(&path).map_err(|error| CoreError::InvalidInput(error.to_string()))?;
     let canonical_path = canonical_path.to_string_lossy().into_owned();
     let title = path
         .file_stem()
@@ -198,7 +201,9 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
     let connection = open_database(&database_path()?)?;
     let existing: Option<BookRecord> = connection
         .query_row(
-            &format!("SELECT {BOOK_COLUMNS} FROM books WHERE file_path = ?1 OR content_hash = ?2 LIMIT 1"),
+            &format!(
+                "SELECT {BOOK_COLUMNS} FROM books WHERE file_path = ?1 OR content_hash = ?2 LIMIT 1"
+            ),
             params![canonical_path, content_hash],
             record_from_row,
         )
@@ -214,7 +219,15 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
         .execute(
             "INSERT INTO books(id, title, format, file_path, file_size, content_hash, imported_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![id, title, format.as_str(), canonical_path, size as i64, content_hash, imported_at],
+            params![
+                id,
+                title,
+                format.as_str(),
+                canonical_path,
+                size as i64,
+                content_hash,
+                imported_at
+            ],
         )
         .map_err(|error| CoreError::Storage(error.to_string()))?;
 
@@ -232,7 +245,9 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
 pub fn list_books() -> Result<Vec<BookRecord>, CoreError> {
     let connection = open_database(&database_path()?)?;
     let mut statement = connection
-        .prepare(&format!("SELECT {BOOK_COLUMNS} FROM books ORDER BY imported_at DESC, title COLLATE NOCASE"))
+        .prepare(&format!(
+            "SELECT {BOOK_COLUMNS} FROM books ORDER BY imported_at DESC, title COLLATE NOCASE"
+        ))
         .map_err(|error| CoreError::Storage(error.to_string()))?;
     let rows = statement
         .query_map([], record_from_row)
@@ -256,24 +271,36 @@ pub fn remove_book(book_id: String) -> Result<(), CoreError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{identify_format, open_database, BookFormat};
+    use super::{BookFormat, identify_format, open_database};
     use std::path::Path;
 
     #[test]
     fn identifies_supported_formats_from_extension_and_signature() {
-        assert_eq!(identify_format(Path::new("novel.pdf"), b"%PDF-1.7"), Ok(BookFormat::Pdf));
-        assert_eq!(identify_format(Path::new("novel.epub"), b"PK\x03\x04"), Ok(BookFormat::Epub));
-        assert_eq!(identify_format(Path::new("notes.md"), b"# Notes"), Ok(BookFormat::Markdown));
+        assert_eq!(
+            identify_format(Path::new("novel.pdf"), b"%PDF-1.7"),
+            Ok(BookFormat::Pdf)
+        );
+        assert_eq!(
+            identify_format(Path::new("novel.epub"), b"PK\x03\x04"),
+            Ok(BookFormat::Epub)
+        );
+        assert_eq!(
+            identify_format(Path::new("notes.md"), b"# Notes"),
+            Ok(BookFormat::Markdown)
+        );
         assert!(identify_format(Path::new("archive.exe"), b"MZ").is_err());
         assert!(identify_format(Path::new("broken.pdf"), b"not-pdf").is_err());
     }
 
     #[test]
     fn initializes_catalog_schema_and_migration_record() {
-        let path = std::env::temp_dir().join(format!("moonreader-{}.sqlite", uuid::Uuid::new_v4()));
+        let path =
+            std::env::temp_dir().join(format!("moonreader-{}.sqlite", uuid::Uuid::new_v4()));
         let connection = open_database(&path).expect("database should initialize");
         let version: i64 = connection
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
             .expect("migration version should be queryable");
         assert_eq!(version, 1);
         drop(connection);
