@@ -639,7 +639,61 @@ mod tests {
                 row.get(0)
             })
             .expect("migration version should be queryable");
-        assert_eq!(version, 1);
+        assert_eq!(version, 2);
+        drop(connection);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn upgrades_version_one_database_without_losing_catalog_data() {
+        let path = std::env::temp_dir().join(format!("moonreader-legacy-{}.sqlite", uuid::Uuid::new_v4()));
+        {
+            let connection = rusqlite::Connection::open(&path).expect("legacy database should open");
+            connection.execute_batch(
+                "PRAGMA foreign_keys = ON;
+                 CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+                 CREATE TABLE books (
+                     id TEXT PRIMARY KEY NOT NULL,
+                     title TEXT NOT NULL,
+                     format TEXT NOT NULL,
+                     file_path TEXT NOT NULL UNIQUE,
+                     file_size INTEGER NOT NULL,
+                     content_hash TEXT NOT NULL,
+                     imported_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE book_access (
+                     book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                     bookmark_data TEXT NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 INSERT INTO schema_migrations(version, applied_at) VALUES (1, 100);
+                 INSERT INTO books(id, title, format, file_path, file_size, content_hash, imported_at)
+                 VALUES ('existing-book', 'Existing Book', 'epub', '/books/existing.epub', 123, 'hash', 100);
+                 INSERT INTO book_access(book_id, bookmark_data, updated_at)
+                 VALUES ('existing-book', 'bookmark', 100);",
+            ).expect("legacy schema and data should be created");
+        }
+
+        let connection = open_database(&path).expect("legacy database should upgrade");
+        let title: String = connection.query_row(
+            "SELECT title FROM books WHERE id = 'existing-book'",
+            [],
+            |row| row.get(0),
+        ).expect("existing book should remain");
+        let bookmark: String = connection.query_row(
+            "SELECT bookmark_data FROM book_access WHERE book_id = 'existing-book'",
+            [],
+            |row| row.get(0),
+        ).expect("existing bookmark should remain");
+        let version: i64 = connection.query_row(
+            "SELECT MAX(version) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        ).expect("upgraded migration version should be queryable");
+
+        assert_eq!(title, "Existing Book");
+        assert_eq!(bookmark, "bookmark");
+        assert_eq!(version, 2);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }
