@@ -24,9 +24,9 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 
 ## 0.3 EPUB
 - [ ] Safe ZIP/archive inspection
-- [~] EPUB package manifest and spine parsing (EPUB2/EPUB3; navigation parsing implemented, CI validation pending)
-- [~] EPUB navigation table of contents and spine reading order (implementation in progress validation)
-- [ ] Controlled WKWebView resource scheme
+- [x] EPUB package manifest, spine and navigation parsing (EPUB3 nav and EPUB2 NCX fallback; Rust and Swift CI passed)
+- [x] EPUB navigation table of contents and spine reading order (unsafe navigation paths are ignored)
+- [~] Controlled WKWebView resource scheme (custom scheme handler, 32 MiB resource cap, path checks, allow-listed MIME types, scripts and external navigation blocked; CI validation pending)
 - [ ] Typography, themes and layout controls
 - [ ] Bookmarks and stable reading locations
 - [ ] Full-text search
