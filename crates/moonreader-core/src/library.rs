@@ -660,6 +660,49 @@ pub fn list_books() -> Result<Vec<BookRecord>, CoreError> {
         .map_err(|error| CoreError::Storage(error.to_string()))
 }
 
+/// Update bibliographic fields extracted by a platform-native document reader.
+#[uniffi::export]
+pub fn update_book_metadata(
+    book_id: String,
+    title: Option<String>,
+    author: Option<String>,
+    publisher: Option<String>,
+    description: Option<String>,
+) -> Result<(), CoreError> {
+    let clean = |value: Option<String>| {
+        value.and_then(|text| {
+            let trimmed = text.trim().to_owned();
+            (!trimmed.is_empty()).then_some(trimmed)
+        })
+    };
+    let title = clean(title);
+    let author = clean(author);
+    let publisher = clean(publisher);
+    let description = clean(description);
+    if title.is_none() && author.is_none() && publisher.is_none() && description.is_none() {
+        return Err(CoreError::InvalidInput(
+            "at least one non-empty metadata field is required".to_owned(),
+        ));
+    }
+
+    let connection = open_database(&database_path()?)?;
+    let changed = connection
+        .execute(
+            "UPDATE books
+             SET title = COALESCE(?2, title),
+                 author = COALESCE(?3, author),
+                 publisher = COALESCE(?4, publisher),
+                 description = COALESCE(?5, description)
+             WHERE id = ?1",
+            params![book_id, title, author, publisher, description],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    if changed == 0 {
+        return Err(CoreError::InvalidInput("book was not found".to_owned()));
+    }
+    Ok(())
+}
+
 /// Persist an opaque, base64-encoded macOS security-scoped bookmark for a book.
 #[uniffi::export]
 pub fn store_bookmark(book_id: String, bookmark_data: String) -> Result<(), CoreError> {
