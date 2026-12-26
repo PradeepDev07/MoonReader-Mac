@@ -15,7 +15,7 @@
 5. **Local persistence**: SQLite database plus app-managed caches and user-selected source files.
 
 ## Rust/Swift boundary
-UniFFI is the planned binding technology. Keep exported APIs coarse-grained and typed. Do not cross the FFI boundary for every scroll event, character typed or rendering callback. Prefer commands and immutable result records, with explicit error types.
+UniFFI proc-macros define the public Rust API and generate Swift bindings. Export coarse-grained, typed commands and immutable result records. Do not cross the FFI boundary for every scroll event, character typed or rendering callback. Keep implementation modules private unless they are intentionally part of the foreign-language API.
 
 ## EPUB pipeline
 1. Validate archive limits and entry paths.
