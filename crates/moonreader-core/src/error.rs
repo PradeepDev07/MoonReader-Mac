@@ -1,5 +1,5 @@
-/// Errors returned by MoonReader core operations.
-#[derive(Debug, thiserror::Error)]
+/// Errors returned by MoonReader core operations and exposed through UniFFI.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum CoreError {
     #[error("invalid input: {0}")]
     InvalidInput(String),
