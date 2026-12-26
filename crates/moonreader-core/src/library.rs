@@ -411,14 +411,13 @@ pub fn add_book_to_collection(book_id: String, collection_id: String) -> Result<
 pub fn list_books_in_collection(collection_id: String) -> Result<Vec<BookRecord>, CoreError> {
     let connection = open_database(&database_path()?)?;
     let mut statement = connection
-        .prepare(&format!(
-            "SELECT b.{}, b.{}, b.{}, b.{}, b.{}, b.{}, b.{}
+        .prepare(
+            "SELECT b.id, b.title, b.format, b.file_path, b.file_size, b.content_hash, b.imported_at
              FROM books b
              INNER JOIN book_collections bc ON bc.book_id = b.id
              WHERE bc.collection_id = ?1
              ORDER BY b.imported_at DESC, b.title COLLATE NOCASE",
-            "id", "title", "format", "file_path", "file_size", "content_hash", "imported_at"
-        ))
+        )
         .map_err(|error| CoreError::Storage(error.to_string()))?;
     let rows = statement
         .query_map([collection_id], record_from_row)
