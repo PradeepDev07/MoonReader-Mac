@@ -1261,6 +1261,49 @@ mod tests {
     }
 
     #[test]
+    fn inspects_epub_spine_and_navigation() {
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!(
+            "moonreader-structure-{}.epub",
+            uuid::Uuid::new_v4()
+        ));
+        let file = std::fs::File::create(&path).expect("fixture should be created");
+        let mut archive = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        archive
+            .start_file("META-INF/container.xml", options)
+            .unwrap();
+        archive
+            .write_all(br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OPS/package.opf"/></rootfiles></container>"#)
+            .unwrap();
+        archive.start_file("OPS/package.opf", options).unwrap();
+        archive
+            .write_all(br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Reading Order Test</dc:title></metadata><manifest><item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>"#)
+            .unwrap();
+        archive.start_file("OPS/toc.xhtml", options).unwrap();
+        archive
+            .write_all(br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><nav><ol><li><a href="chapter.xhtml#start">Chapter One</a></li><li><a href="../outside.xhtml">Unsafe Link</a></li></ol></nav></body></html>"#)
+            .unwrap();
+        archive.start_file("OPS/chapter.xhtml", options).unwrap();
+        archive
+            .write_all(br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Chapter text</p></body></html>"#)
+            .unwrap();
+        archive.finish().unwrap();
+
+        let contents = super::inspect_epub(path.to_string_lossy().into_owned())
+            .expect("EPUB package should be inspected");
+        assert_eq!(contents.title.as_deref(), Some("Reading Order Test"));
+        assert_eq!(contents.reading_order.len(), 1);
+        assert_eq!(contents.reading_order[0].href, "OPS/chapter.xhtml");
+        assert!(contents.reading_order[0].linear);
+        assert_eq!(contents.navigation.len(), 1);
+        assert_eq!(contents.navigation[0].title, "Chapter One");
+        assert_eq!(contents.navigation[0].href, "OPS/chapter.xhtml");
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn extracts_epub_package_metadata() {
         use std::io::Write;
         let path =
