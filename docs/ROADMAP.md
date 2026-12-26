@@ -4,18 +4,22 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 
 ## 0.1 Foundation
 - [x] Repository structure and engineering guidance
-- [ ] Rust workspace compiles in CI
-- [ ] Native SwiftUI shell builds in CI
-- [ ] UniFFI bridge proof of concept
-- [ ] App metadata call from Swift to Rust
+- [x] Rust workspace compiles in CI
+- [x] Native SwiftUI shell builds in CI
+- [x] UniFFI bridge proof of concept
+- [x] App metadata call from Swift to Rust
 
 ## 0.2 Library
-- [ ] File import and security-scoped bookmarks
-- [ ] Format detection
-- [ ] Metadata extraction
+- [~] Native multi-file import picker for EPUB, PDF, TXT, Markdown and HTML
+- [~] Rust format detection and basic file-signature validation
+- [~] SQLite catalog with initial schema migration
+- [~] Import records with BLAKE3 fingerprints and duplicate detection
+- [~] Bookshelf listing and remove-from-library (source files are retained)
+- [ ] Persistent security-scoped bookmarks for sandbox-safe access after relaunch
+- [ ] EPUB/PDF metadata extraction (current title is derived from filename)
 - [ ] Cover thumbnails
-- [ ] SQLite schema and migrations
-- [ ] Bookshelf, collections, tags, sorting and filters
+- [ ] Collections, tags, sorting and filters
+- [ ] Import progress, cancellation and large-file UX
 
 ## 0.3 EPUB
 - [ ] Safe ZIP/archive inspection
@@ -41,7 +45,7 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [ ] Annotation persistence and export tests
 
 ## 0.6 Additional formats
-- [ ] TXT, HTML and Markdown
+- [ ] TXT, HTML and Markdown rendering
 - [ ] CBZ
 - [ ] FB2
 - [ ] RTF, DOCX and ODT
@@ -54,7 +58,7 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [ ] Advanced reading statistics
 
 ## 0.8 Library tools
-- [ ] Duplicate detection
+- [ ] Duplicate detection improvements and merge UI
 - [ ] Bulk metadata editing
 - [ ] Smart collections
 - [ ] OPDS catalog support (explicit network access)
