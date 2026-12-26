@@ -492,20 +492,47 @@ fn extract_epub_cover(path: &Path) -> Result<Option<(Vec<u8>, &'static str)>, Co
     Ok(Some((bytes, extension)))
 }
 
-fn save_cover(book_id: &str, bytes: &[u8], extension: &str) -> Result<String, CoreError> {
+fn cover_directory() -> Result<PathBuf, CoreError> {
     let home = std::env::var_os("HOME")
         .ok_or_else(|| CoreError::Storage("home directory is unavailable".to_owned()))?;
-    let directory = PathBuf::from(home)
+    Ok(PathBuf::from(home)
         .join("Library")
         .join("Application Support")
         .join("MoonReader")
-        .join("covers");
+        .join("covers"))
+}
+
+fn save_cover(book_id: &str, bytes: &[u8], extension: &str) -> Result<String, CoreError> {
+    let directory = cover_directory()?;
     std::fs::create_dir_all(&directory)
         .map_err(|error| CoreError::Storage(format!("cannot create cover directory: {error}")))?;
     let destination = directory.join(format!("{book_id}.{extension}"));
     std::fs::write(&destination, bytes)
         .map_err(|error| CoreError::Storage(format!("cannot save cover image: {error}")))?;
     Ok(destination.to_string_lossy().into_owned())
+}
+
+/// Delete only a cover asset whose location and filename match this catalog entry.
+fn remove_managed_cover(book_id: &str, cover_path: Option<&str>) -> Result<(), CoreError> {
+    let Some(cover_path) = cover_path else {
+        return Ok(());
+    };
+    let directory = cover_directory()?;
+    let path = Path::new(cover_path);
+    if path.parent() != Some(directory.as_path())
+        || path.file_stem().and_then(|value| value.to_str()) != Some(book_id)
+        || !matches!(
+            path.extension().and_then(|value| value.to_str()),
+            Some("png" | "jpg" | "gif" | "webp")
+        )
+    {
+        return Ok(());
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CoreError::Storage(format!("cannot remove cover image: {error}"))),
+    }
 }
 
 /// Add an existing local book to the catalog. The original file is never modified or copied.
@@ -908,12 +935,22 @@ pub fn remove_tag_from_book(book_id: String, tag_id: String) -> Result<(), CoreE
 #[uniffi::export]
 pub fn remove_book(book_id: String) -> Result<(), CoreError> {
     let connection = open_database(&database_path()?)?;
+    let cover_path: Option<String> = connection
+        .query_row(
+            "SELECT cover_path FROM books WHERE id = ?1",
+            [&book_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| CoreError::Storage(error.to_string()))?
+        .flatten();
     let changed = connection
         .execute("DELETE FROM books WHERE id = ?1", [&book_id])
         .map_err(|error| CoreError::Storage(error.to_string()))?;
     if changed == 0 {
         return Err(CoreError::InvalidInput("book was not found".to_owned()));
     }
+    remove_managed_cover(&book_id, cover_path.as_deref())?;
     Ok(())
 }
 
@@ -994,6 +1031,18 @@ mod tests {
         assert_eq!(cover.1, "png");
         assert_eq!(cover.0.as_slice(), png_header);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn removes_only_cover_files_owned_by_the_book() {
+        use super::remove_managed_cover;
+        let home = std::env::var_os("HOME").expect("home directory should exist");
+        let cover = std::path::PathBuf::from(home)
+            .join("Library/Application Support/MoonReader/covers")
+            .join("test-book.png");
+        assert!(remove_managed_cover("another-book", Some(cover.to_str().unwrap())).is_ok());
+        assert!(remove_managed_cover("test-book", Some("/tmp/test-book.png")).is_ok());
+        assert!(remove_managed_cover("test-book", None).is_ok());
     }
 
     #[test]
