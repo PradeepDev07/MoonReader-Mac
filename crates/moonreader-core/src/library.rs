@@ -340,28 +340,42 @@ pub struct TagRecord {
 pub fn create_collection(name: String) -> Result<CollectionRecord, CoreError> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(CoreError::InvalidInput("collection name cannot be empty".to_owned()));
+        return Err(CoreError::InvalidInput(
+            "collection name cannot be empty".to_owned(),
+        ));
     }
     let id = Uuid::new_v4().to_string();
     let created_at = unix_timestamp();
     let connection = open_database(&database_path()?)?;
-    connection.execute(
-        "INSERT INTO collections(id, name, created_at) VALUES (?1, ?2, ?3)",
-        params![id, name, created_at],
-    ).map_err(|error| CoreError::Storage(error.to_string()))?;
-    Ok(CollectionRecord { id, name: name.to_owned(), created_at })
+    connection
+        .execute(
+            "INSERT INTO collections(id, name, created_at) VALUES (?1, ?2, ?3)",
+            params![id, name, created_at],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    Ok(CollectionRecord {
+        id,
+        name: name.to_owned(),
+        created_at,
+    })
 }
 
 /// List collections alphabetically.
 #[uniffi::export]
 pub fn list_collections() -> Result<Vec<CollectionRecord>, CoreError> {
     let connection = open_database(&database_path()?)?;
-    let mut statement = connection.prepare(
-        "SELECT id, name, created_at FROM collections ORDER BY name COLLATE NOCASE"
-    ).map_err(|error| CoreError::Storage(error.to_string()))?;
-    let rows = statement.query_map([], |row| Ok(CollectionRecord {
-        id: row.get(0)?, name: row.get(1)?, created_at: row.get(2)?
-    })).map_err(|error| CoreError::Storage(error.to_string()))?;
+    let mut statement = connection
+        .prepare("SELECT id, name, created_at FROM collections ORDER BY name COLLATE NOCASE")
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(CollectionRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                created_at: row.get(2)?,
+            })
+        })
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| CoreError::Storage(error.to_string()))
 }
@@ -370,29 +384,41 @@ pub fn list_collections() -> Result<Vec<CollectionRecord>, CoreError> {
 #[uniffi::export]
 pub fn add_book_to_collection(book_id: String, collection_id: String) -> Result<(), CoreError> {
     let connection = open_database(&database_path()?)?;
-    connection.execute(
-        "INSERT OR IGNORE INTO book_collections(book_id, collection_id)
-         SELECT b.id, c.id FROM books b, collections c WHERE b.id = ?1 AND c.id = ?2",
-        params![book_id, collection_id],
-    ).map_err(|error| CoreError::Storage(error.to_string()))?;
-    let exists: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM book_collections WHERE book_id = ?1 AND collection_id = ?2)",
-        params![book_id, collection_id], |row| row.get(0)
-    ).map_err(|error| CoreError::Storage(error.to_string()))?;
+    connection
+        .execute(
+            "INSERT OR IGNORE INTO book_collections(book_id, collection_id)
+             SELECT b.id, c.id FROM books b, collections c WHERE b.id = ?1 AND c.id = ?2",
+            params![book_id, collection_id],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    let exists: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM book_collections WHERE book_id = ?1 AND collection_id = ?2)",
+            params![book_id, collection_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
     if !exists {
-        return Err(CoreError::InvalidInput("book or collection was not found".to_owned()));
+        return Err(CoreError::InvalidInput(
+            "book or collection was not found".to_owned(),
+        ));
     }
     Ok(())
 }
 
 /// Remove a book from a collection.
 #[uniffi::export]
-pub fn remove_book_from_collection(book_id: String, collection_id: String) -> Result<(), CoreError> {
+pub fn remove_book_from_collection(
+    book_id: String,
+    collection_id: String,
+) -> Result<(), CoreError> {
     let connection = open_database(&database_path()?)?;
-    connection.execute(
-        "DELETE FROM book_collections WHERE book_id = ?1 AND collection_id = ?2",
-        params![book_id, collection_id],
-    ).map_err(|error| CoreError::Storage(error.to_string()))?;
+    connection
+        .execute(
+            "DELETE FROM book_collections WHERE book_id = ?1 AND collection_id = ?2",
+            params![book_id, collection_id],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
     Ok(())
 }
 
@@ -401,28 +427,42 @@ pub fn remove_book_from_collection(book_id: String, collection_id: String) -> Re
 pub fn create_tag(name: String) -> Result<TagRecord, CoreError> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(CoreError::InvalidInput("tag name cannot be empty".to_owned()));
+        return Err(CoreError::InvalidInput(
+            "tag name cannot be empty".to_owned(),
+        ));
     }
     let id = Uuid::new_v4().to_string();
     let created_at = unix_timestamp();
     let connection = open_database(&database_path()?)?;
-    connection.execute(
-        "INSERT INTO tags(id, name, created_at) VALUES (?1, ?2, ?3)",
-        params![id, name, created_at],
-    ).map_err(|error| CoreError::Storage(error.to_string()))?;
-    Ok(TagRecord { id, name: name.to_owned(), created_at })
+    connection
+        .execute(
+            "INSERT INTO tags(id, name, created_at) VALUES (?1, ?2, ?3)",
+            params![id, name, created_at],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    Ok(TagRecord {
+        id,
+        name: name.to_owned(),
+        created_at,
+    })
 }
 
 /// List tags alphabetically.
 #[uniffi::export]
 pub fn list_tags() -> Result<Vec<TagRecord>, CoreError> {
     let connection = open_database(&database_path()?)?;
-    let mut statement = connection.prepare(
-        "SELECT id, name, created_at FROM tags ORDER BY name COLLATE NOCASE"
-    ).map_err(|error| CoreError::Storage(error.to_string()))?;
-    let rows = statement.query_map([], |row| Ok(TagRecord {
-        id: row.get(0)?, name: row.get(1)?, created_at: row.get(2)?
-    })).map_err(|error| CoreError::Storage(error.to_string()))?;
+    let mut statement = connection
+        .prepare("SELECT id, name, created_at FROM tags ORDER BY name COLLATE NOCASE")
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(TagRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                created_at: row.get(2)?,
+            })
+        })
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| CoreError::Storage(error.to_string()))
 }
@@ -431,17 +471,24 @@ pub fn list_tags() -> Result<Vec<TagRecord>, CoreError> {
 #[uniffi::export]
 pub fn add_tag_to_book(book_id: String, tag_id: String) -> Result<(), CoreError> {
     let connection = open_database(&database_path()?)?;
-    connection.execute(
-        "INSERT OR IGNORE INTO book_tags(book_id, tag_id)
-         SELECT b.id, t.id FROM books b, tags t WHERE b.id = ?1 AND t.id = ?2",
-        params![book_id, tag_id],
-    ).map_err(|error| CoreError::Storage(error.to_string()))?;
-    let exists: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM book_tags WHERE book_id = ?1 AND tag_id = ?2)",
-        params![book_id, tag_id], |row| row.get(0)
-    ).map_err(|error| CoreError::Storage(error.to_string()))?;
+    connection
+        .execute(
+            "INSERT OR IGNORE INTO book_tags(book_id, tag_id)
+             SELECT b.id, t.id FROM books b, tags t WHERE b.id = ?1 AND t.id = ?2",
+            params![book_id, tag_id],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    let exists: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM book_tags WHERE book_id = ?1 AND tag_id = ?2)",
+            params![book_id, tag_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
     if !exists {
-        return Err(CoreError::InvalidInput("book or tag was not found".to_owned()));
+        return Err(CoreError::InvalidInput(
+            "book or tag was not found".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -450,10 +497,12 @@ pub fn add_tag_to_book(book_id: String, tag_id: String) -> Result<(), CoreError>
 #[uniffi::export]
 pub fn remove_tag_from_book(book_id: String, tag_id: String) -> Result<(), CoreError> {
     let connection = open_database(&database_path()?)?;
-    connection.execute(
-        "DELETE FROM book_tags WHERE book_id = ?1 AND tag_id = ?2",
-        params![book_id, tag_id],
-    ).map_err(|error| CoreError::Storage(error.to_string()))?;
+    connection
+        .execute(
+            "DELETE FROM book_tags WHERE book_id = ?1 AND tag_id = ?2",
+            params![book_id, tag_id],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
     Ok(())
 }
 
