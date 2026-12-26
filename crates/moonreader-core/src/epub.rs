@@ -147,10 +147,8 @@ mod tests {
 
     #[test]
     fn rejects_traversal_active_content_and_missing_resources() {
-        let path = std::env::temp_dir().join(format!(
-            "moonreader-resource-{}.epub",
-            uuid::Uuid::new_v4()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("moonreader-resource-{}.epub", uuid::Uuid::new_v4()));
         let file = std::fs::File::create(&path).unwrap();
         let mut archive = zip::ZipWriter::new(file);
         archive
