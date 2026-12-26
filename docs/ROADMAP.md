@@ -59,18 +59,18 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] Advanced reading statistics (14-day activity buckets, session averages/longest, format breakdown in SQLite and UI; Rust and Swift CI passed)
 
 ## 0.8 Library tools
-- [~] Duplicate detection improvements and merge UI (exact BLAKE3, normalized title+author, title+size groups and transactional merge UI; Rust tests and Swift build passed, CI pending)
-- [~] Bulk metadata editing (atomic multi-book author/publisher/tag/collection batch editor; Rust tests and Swift build passed, CI pending)
-- [~] Smart collections (SQLite v8 rule-based smart collections evaluated across format/author/query/tag/reading state; Rust tests and Swift build passed, CI pending)
-- [~] OPDS catalog support (explicit network access) (Atom XML parser + opt-in CatalogBrowserView with download & import; Rust tests and Swift build passed, CI pending)
-- [~] Calibre content-server support (explicit network access) (Calibre /ajax/books JSON parser + opt-in CatalogBrowserView; Rust tests and Swift build passed, CI pending)
+- [x] Duplicate detection improvements and merge UI (exact BLAKE3, normalized title+author, title+size groups and transactional merge UI; Rust and Swift CI passed)
+- [x] Bulk metadata editing (atomic multi-book author/publisher/tag/collection batch editor; Rust and Swift CI passed)
+- [x] Smart collections (SQLite v8 rule-based smart collections evaluated across format/author/query/tag/reading state; Rust and Swift CI passed)
+- [x] OPDS catalog support (explicit network access) (Atom XML parser + opt-in CatalogBrowserView with download & import; Rust and Swift CI passed)
+- [x] Calibre content-server support (explicit network access) (Calibre /ajax/books JSON parser + opt-in CatalogBrowserView; Rust and Swift CI passed)
 
 ## 0.9 Reliability
-- [ ] Backup and restore
-- [ ] Large-library performance tests
-- [ ] Accessibility audit
-- [ ] Crash recovery and malformed-file tests
-- [ ] Privacy and security review
+- [~] Backup and restore (atomic SQLite VACUUM INTO + BLAKE3-verified .mrbackup ZIP + pre-restore safety snapshot; Rust tests and Swift build passed, CI pending)
+- [~] Large-library performance tests (10,000-book SQLite seed and query budget test in backup.rs; Rust tests passed, CI pending)
+- [~] Accessibility audit (VoiceOver labels/hints across Library, Settings, stats chart, and reader controls; Swift build passed, CI pending)
+- [~] Crash recovery and malformed-file tests (WAL checkpoint + integrity check + missing-file relink + truncated/malformed EPUB/FB2/RTF/DOCX/CBZ/backup tests; Rust tests and Swift build passed, CI pending)
+- [~] Privacy and security review (documented in docs/SECURITY.md; CI pending)
 
 ## 1.0 Distribution
 - [ ] Signed macOS application

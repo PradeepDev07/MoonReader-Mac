@@ -133,4 +133,11 @@ final class SmokeTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
     }
+
+    func testNavigationAccessibilityMetadataIsComplete() {
+        for item in NavigationItem.allCases {
+            XCTAssertFalse(item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertFalse(item.symbol.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
 }

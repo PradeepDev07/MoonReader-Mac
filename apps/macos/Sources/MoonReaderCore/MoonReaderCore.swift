@@ -829,6 +829,76 @@ public func FfiConverterTypeArchiveSummary_lift(_ buf: RustBuffer) throws -> Arc
 }
 
 
+public struct BackupSummary: Equatable, Hashable {
+    public var archivePath: String
+    public var schemaVersion: Int64
+    public var bookCount: UInt64
+    public var coverCount: UInt64
+    public var databaseBlake3: String
+    public var createdAt: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(archivePath: String, schemaVersion: Int64, bookCount: UInt64, coverCount: UInt64, databaseBlake3: String, createdAt: Int64) {
+        self.archivePath = archivePath
+        self.schemaVersion = schemaVersion
+        self.bookCount = bookCount
+        self.coverCount = coverCount
+        self.databaseBlake3 = databaseBlake3
+        self.createdAt = createdAt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BackupSummary: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBackupSummary: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BackupSummary {
+        return
+            try BackupSummary(
+                archivePath: FfiConverterString.read(from: &buf), 
+                schemaVersion: FfiConverterInt64.read(from: &buf), 
+                bookCount: FfiConverterUInt64.read(from: &buf), 
+                coverCount: FfiConverterUInt64.read(from: &buf), 
+                databaseBlake3: FfiConverterString.read(from: &buf), 
+                createdAt: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BackupSummary, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.archivePath, into: &buf)
+        FfiConverterInt64.write(value.schemaVersion, into: &buf)
+        FfiConverterUInt64.write(value.bookCount, into: &buf)
+        FfiConverterUInt64.write(value.coverCount, into: &buf)
+        FfiConverterString.write(value.databaseBlake3, into: &buf)
+        FfiConverterInt64.write(value.createdAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBackupSummary_lift(_ buf: RustBuffer) throws -> BackupSummary {
+    return try FfiConverterTypeBackupSummary.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeBackupSummary_lower(_ value: BackupSummary) -> RustBuffer {
+    return FfiConverterTypeBackupSummary.lower(value)
+}
+
+
 /**
  * Per-book typography, theme, and layout preferences.
  */
@@ -1715,6 +1785,126 @@ public func FfiConverterTypeFormatReadingBreakdown_lift(_ buf: RustBuffer) throw
 #endif
 @Sendable public func FfiConverterTypeFormatReadingBreakdown_lower(_ value: FormatReadingBreakdown) -> RustBuffer {
     return FfiConverterTypeFormatReadingBreakdown.lower(value)
+}
+
+
+public struct LibraryIntegrityReport: Equatable, Hashable {
+    public var databaseOk: Bool
+    public var integrityMessage: String
+    public var totalBooks: UInt64
+    public var missingBooks: [MissingBookEntry]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(databaseOk: Bool, integrityMessage: String, totalBooks: UInt64, missingBooks: [MissingBookEntry]) {
+        self.databaseOk = databaseOk
+        self.integrityMessage = integrityMessage
+        self.totalBooks = totalBooks
+        self.missingBooks = missingBooks
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LibraryIntegrityReport: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLibraryIntegrityReport: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LibraryIntegrityReport {
+        return
+            try LibraryIntegrityReport(
+                databaseOk: FfiConverterBool.read(from: &buf), 
+                integrityMessage: FfiConverterString.read(from: &buf), 
+                totalBooks: FfiConverterUInt64.read(from: &buf), 
+                missingBooks: FfiConverterSequenceTypeMissingBookEntry.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LibraryIntegrityReport, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.databaseOk, into: &buf)
+        FfiConverterString.write(value.integrityMessage, into: &buf)
+        FfiConverterUInt64.write(value.totalBooks, into: &buf)
+        FfiConverterSequenceTypeMissingBookEntry.write(value.missingBooks, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLibraryIntegrityReport_lift(_ buf: RustBuffer) throws -> LibraryIntegrityReport {
+    return try FfiConverterTypeLibraryIntegrityReport.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeLibraryIntegrityReport_lower(_ value: LibraryIntegrityReport) -> RustBuffer {
+    return FfiConverterTypeLibraryIntegrityReport.lower(value)
+}
+
+
+public struct MissingBookEntry: Equatable, Hashable {
+    public var bookId: String
+    public var title: String
+    public var expectedPath: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(bookId: String, title: String, expectedPath: String) {
+        self.bookId = bookId
+        self.title = title
+        self.expectedPath = expectedPath
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MissingBookEntry: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMissingBookEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MissingBookEntry {
+        return
+            try MissingBookEntry(
+                bookId: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                expectedPath: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MissingBookEntry, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.bookId, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.expectedPath, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMissingBookEntry_lift(_ buf: RustBuffer) throws -> MissingBookEntry {
+    return try FfiConverterTypeMissingBookEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMissingBookEntry_lower(_ value: MissingBookEntry) -> RustBuffer {
+    return FfiConverterTypeMissingBookEntry.lower(value)
 }
 
 
@@ -3722,6 +3912,31 @@ fileprivate struct FfiConverterSequenceTypeFormatReadingBreakdown: FfiConverterR
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeMissingBookEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [MissingBookEntry]
+
+    public static func write(_ value: [MissingBookEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMissingBookEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MissingBookEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MissingBookEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMissingBookEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeOpdsAcquisitionLink: FfiConverterRustBuffer {
     typealias SwiftType = [OpdsAcquisitionLink]
 
@@ -3986,6 +4201,38 @@ public func inspectEpubArchive(filePath: String)throws  -> ArchiveSummary  {
         uniffiCallStatus in
     uniffi_moonreader_core_fn_func_inspect_epub_archive(
         FfiConverterString.lower(filePath),uniffiCallStatus
+    )
+})
+}
+public func createLibraryBackup(destinationPath: String)throws  -> BackupSummary  {
+    return try  FfiConverterTypeBackupSummary_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_create_library_backup(
+        FfiConverterString.lower(destinationPath),uniffiCallStatus
+    )
+})
+}
+public func relinkBookFile(bookId: String, newFilePath: String)throws  -> BookRecord  {
+    return try  FfiConverterTypeBookRecord_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_relink_book_file(
+        FfiConverterString.lower(bookId),
+        FfiConverterString.lower(newFilePath),uniffiCallStatus
+    )
+})
+}
+public func restoreLibraryBackup(archivePath: String)throws  -> BackupSummary  {
+    return try  FfiConverterTypeBackupSummary_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_restore_library_backup(
+        FfiConverterString.lower(archivePath),uniffiCallStatus
+    )
+})
+}
+public func verifyLibraryIntegrity()throws  -> LibraryIntegrityReport  {
+    return try  FfiConverterTypeLibraryIntegrityReport_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_verify_library_integrity(uniffiCallStatus
     )
 })
 }
@@ -4515,6 +4762,18 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moonreader_core_checksum_func_inspect_epub_archive() != 55429) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_create_library_backup() != 1344) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_relink_book_file() != 12512) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_restore_library_backup() != 55749) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_verify_library_integrity() != 38696) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moonreader_core_checksum_func_read_epub_resource() != 24860) {

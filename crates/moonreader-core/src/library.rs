@@ -73,7 +73,7 @@ pub struct BookRecord {
     pub cover_path: Option<String>,
 }
 
-fn database_path() -> Result<PathBuf, CoreError> {
+pub(crate) fn database_path() -> Result<PathBuf, CoreError> {
     let home = std::env::var_os("HOME")
         .ok_or_else(|| CoreError::Storage("home directory is unavailable".to_owned()))?;
     Ok(PathBuf::from(home)
@@ -886,7 +886,7 @@ fn extract_epub_cover(path: &Path) -> Result<Option<(Vec<u8>, &'static str)>, Co
     Ok(Some((bytes, extension)))
 }
 
-fn cover_directory() -> Result<PathBuf, CoreError> {
+pub(crate) fn cover_directory() -> Result<PathBuf, CoreError> {
     let home = std::env::var_os("HOME")
         .ok_or_else(|| CoreError::Storage("home directory is unavailable".to_owned()))?;
     Ok(PathBuf::from(home)

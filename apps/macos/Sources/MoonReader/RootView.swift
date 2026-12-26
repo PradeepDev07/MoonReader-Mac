@@ -56,7 +56,7 @@ struct RootView: View {
             case .catalogs:
                 CatalogBrowserView(onImported: refreshLibrary)
             case .settings:
-                CoreInfoView(info: coreInfo)
+                CoreInfoView(info: coreInfo, onLibraryMutated: refreshLibrary)
             }
         }
         .toolbar {
@@ -179,6 +179,9 @@ struct RootView: View {
                         }
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(book.title), \(book.format.displayName)")
+                        .accessibilityHint("Double-click to open reader, or open context menu for actions.")
                         .onTapGesture(count: 2) {
                             selectedBookForReading = book
                             isReaderPresented = true
@@ -838,6 +841,7 @@ private struct BookCoverView: View {
         .frame(width: 40, height: 56)
         .background(.quaternary)
         .clipShape(RoundedRectangle(cornerRadius: 5))
+        .accessibilityHidden(true)
     }
 }
 
@@ -882,8 +886,13 @@ private struct AdvancedStatsPanel: View {
 
 private struct CoreInfoView: View {
     let info: AppInfo
+    let onLibraryMutated: () -> Void
     @StateObject private var translationSettings = TranslationSettingsStore()
     @StateObject private var catalogSettings = CatalogNetworkSettingsStore()
+    @State private var backupStatusMessage: String?
+    @State private var integrityReport: LibraryIntegrityReport?
+    @State private var pendingRestoreURL: URL?
+    @State private var isRestoreConfirmPresented = false
 
     var body: some View {
         Form {
@@ -891,6 +900,57 @@ private struct CoreInfoView: View {
                 LabeledContent("Name", value: info.name)
                 LabeledContent("Version", value: info.version)
                 LabeledContent("Platform", value: info.platform)
+            }
+
+            Section("Backup & Recovery") {
+                HStack(spacing: 12) {
+                    Button("Create Backup (.mrbackup)…") {
+                        createBackup()
+                    }
+                    .accessibilityHint("Saves a checksummed SQLite snapshot and cover cache archive.")
+
+                    Button("Restore from Backup…") {
+                        chooseBackupForRestore()
+                    }
+                    .accessibilityHint("Validates and restores a MoonReader backup after creating a safety snapshot.")
+
+                    Button("Verify Integrity") {
+                        runIntegrityCheck()
+                    }
+                    .accessibilityHint("Checks SQLite integrity and verifies imported book paths.")
+                }
+
+                if let backupStatusMessage {
+                    Text(backupStatusMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if let report = integrityReport {
+                    LabeledContent(
+                        "Database Check",
+                        value: report.databaseOk ? "Healthy (\(report.totalBooks) books)" : report.integrityMessage
+                    )
+                    if !report.missingBooks.isEmpty {
+                        ForEach(report.missingBooks, id: \.bookId) { missing in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(missing.title).font(.subheadline)
+                                    Text(missing.expectedPath)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                Spacer()
+                                Button("Locate File…") {
+                                    relinkMissingBook(missing)
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                }
             }
 
             Section("Online Catalogs (OPDS / Calibre)") {
@@ -924,9 +984,95 @@ private struct CoreInfoView: View {
         }
         .formStyle(.grouped)
         .padding()
-        .frame(maxWidth: 560)
+        .frame(maxWidth: 600)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Settings")
+        .confirmationDialog(
+            "Restore Library Backup?",
+            isPresented: $isRestoreConfirmPresented,
+            titleVisibility: .visible
+        ) {
+            Button("Restore Backup", role: .destructive) {
+                performConfirmedRestore()
+            }
+            Button("Cancel", role: .cancel) {
+                pendingRestoreURL = nil
+            }
+        } message: {
+            Text("MoonReader will save a pre-restore safety copy of your current database before restoring.")
+        }
+    }
+
+    private func createBackup() {
+        let panel = NSSavePanel()
+        panel.title = "Create Library Backup"
+        panel.nameFieldStringValue = "MoonReader-Backup.mrbackup"
+        panel.allowedContentTypes = [UTType(filenameExtension: "mrbackup") ?? .zip]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let summary = try createLibraryBackup(destinationPath: url.path)
+            backupStatusMessage = "Backed up \(summary.bookCount) books and \(summary.coverCount) covers (BLAKE3: \(summary.databaseBlake3.prefix(12))…)."
+        } catch {
+            backupStatusMessage = "Backup failed: \(error)"
+        }
+    }
+
+    private func chooseBackupForRestore() {
+        let panel = NSOpenPanel()
+        panel.title = "Restore Library Backup"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "mrbackup") ?? .zip]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        pendingRestoreURL = url
+        isRestoreConfirmPresented = true
+    }
+
+    private func performConfirmedRestore() {
+        guard let url = pendingRestoreURL else { return }
+        pendingRestoreURL = nil
+        do {
+            let summary = try restoreLibraryBackup(archivePath: url.path)
+            backupStatusMessage = "Restored \(summary.bookCount) books and \(summary.coverCount) covers. A pre-restore safety copy was saved."
+            runIntegrityCheck()
+            onLibraryMutated()
+        } catch {
+            backupStatusMessage = "Restore failed: \(error)"
+        }
+    }
+
+    private func runIntegrityCheck() {
+        do {
+            integrityReport = try verifyLibraryIntegrity()
+        } catch {
+            backupStatusMessage = "Integrity check failed: \(error)"
+        }
+    }
+
+    private func relinkMissingBook(_ missing: MissingBookEntry) {
+        let panel = NSOpenPanel()
+        panel.title = "Locate “\(missing.title)”"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let hasAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if hasAccess { url.stopAccessingSecurityScopedResource() }
+        }
+        do {
+            let updated = try relinkBookFile(bookId: missing.bookId, newFilePath: url.path)
+            if let bookmark = try? url.bookmarkData(
+                options: [.withSecurityScope],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            ) {
+                try? storeBookmark(bookId: updated.id, bookmarkData: bookmark.base64EncodedString())
+            }
+            runIntegrityCheck()
+            onLibraryMutated()
+        } catch {
+            backupStatusMessage = "Relink failed: \(error)"
+        }
     }
 }
 

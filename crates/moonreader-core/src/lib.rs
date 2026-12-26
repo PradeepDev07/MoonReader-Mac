@@ -7,6 +7,7 @@ uniffi::setup_scaffolding!();
 
 pub mod app_info;
 pub mod archive;
+pub mod backup;
 pub mod epub;
 pub mod error;
 pub mod formats;
@@ -17,6 +18,10 @@ pub mod reader;
 
 pub use app_info::AppInfo;
 pub use archive::{ArchiveSummary, inspect_epub_archive};
+pub use backup::{
+    BackupSummary, LibraryIntegrityReport, MissingBookEntry, create_library_backup,
+    relink_book_file, restore_library_backup, verify_library_integrity,
+};
 pub use epub::{EpubResource, read_epub_resource};
 pub use error::CoreError;
 pub use formats::{

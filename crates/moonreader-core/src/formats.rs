@@ -1325,4 +1325,42 @@ mod tests {
         assert!(odt_rendered.html_body.contains("Body paragraph."));
         let _ = std::fs::remove_file(odt_path);
     }
+
+    #[test]
+    fn rejects_malformed_and_truncated_documents() {
+        let dir = std::env::temp_dir().join(format!("moonreader-bad-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let bad_fb2 = dir.join("bad.fb2");
+        std::fs::write(&bad_fb2, b"<FictionBook><unclosed>").unwrap();
+        assert!(
+            render_document_html(bad_fb2.to_string_lossy().into_owned(), BookFormat::Fb2).is_err()
+        );
+
+        let bad_rtf = dir.join("bad.rtf");
+        std::fs::write(&bad_rtf, b"plain text pretending to be rtf").unwrap();
+        assert!(
+            render_document_html(bad_rtf.to_string_lossy().into_owned(), BookFormat::Rtf).is_err()
+        );
+
+        let bad_docx = dir.join("bad.docx");
+        std::fs::write(&bad_docx, b"PK\x03\x04truncated").unwrap();
+        assert!(
+            render_document_html(bad_docx.to_string_lossy().into_owned(), BookFormat::Docx)
+                .is_err()
+        );
+
+        let bad_cbz = dir.join("bad.cbz");
+        {
+            let f = std::fs::File::create(&bad_cbz).unwrap();
+            let mut w = zip::ZipWriter::new(f);
+            w.start_file("readme.txt", SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(b"no images").unwrap();
+            w.finish().unwrap();
+        }
+        assert!(inspect_cbz(bad_cbz.to_string_lossy().into_owned()).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
