@@ -26,10 +26,22 @@ jobs:
   swift:
     name: Swift macOS shell
     runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: swift-actions/setup-swift@v2
-      - run: swift build
+        with:
+          swift-version: "6.1"
+      - name: Inspect Swift toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+      - name: Validate package manifest
+        run: swift package dump-package
         working-directory: apps/macos
-      - run: swift test
+      - name: Build Swift app
+        run: swift build --verbose --jobs 2
+        working-directory: apps/macos
+      - name: Test Swift package
+        run: swift test --verbose --jobs 2
         working-directory: apps/macos
