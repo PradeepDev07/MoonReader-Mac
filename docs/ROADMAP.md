@@ -10,15 +10,15 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] App metadata call from Swift to Rust
 
 ## 0.2 Library
-- [~] Native multi-file import picker for EPUB, PDF, TXT, Markdown and HTML
-- [~] Rust format detection and basic file-signature validation
-- [~] SQLite catalog with initial schema migration
-- [~] Import records with BLAKE3 fingerprints and duplicate detection
-- [~] Bookshelf listing and remove-from-library (source files are retained)
+- [x] Native multi-file import picker for EPUB, PDF, TXT, Markdown and HTML
+- [x] Rust format detection and basic file-signature validation
+- [x] SQLite catalog with versioned schema migrations
+- [x] Import records with BLAKE3 fingerprints and duplicate detection
+- [x] Bookshelf listing and remove-from-library (source files are retained)
 - [x] Persistent security-scoped bookmarks for sandbox-safe access after relaunch
-- [~] EPUB package metadata extraction (title, creator, publisher and description); PDF metadata pending
-- [ ] Cover thumbnails
-- [~] Collections and tags (SQLite relationships and collection creation/list UI); sorting and filters remain
+- [x] EPUB package metadata extraction (title, creator, publisher and description); PDF metadata pending
+- [x] EPUB cover extraction, thumbnails and safe generated-asset cleanup
+- [x] Collections and tags (SQLite relationships and collection creation/list UI), sorting and format filters
 - [ ] Import progress, cancellation and large-file UX
 
 ## 0.3 EPUB
