@@ -15,10 +15,10 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [~] SQLite catalog with initial schema migration
 - [~] Import records with BLAKE3 fingerprints and duplicate detection
 - [~] Bookshelf listing and remove-from-library (source files are retained)
-- [ ] Persistent security-scoped bookmarks for sandbox-safe access after relaunch
+- [x] Persistent security-scoped bookmarks for sandbox-safe access after relaunch
 - [ ] EPUB/PDF metadata extraction (current title is derived from filename)
 - [ ] Cover thumbnails
-- [ ] Collections, tags, sorting and filters
+- [~] Collections and tags (SQLite relationships and collection creation/list UI); sorting and filters remain
 - [ ] Import progress, cancellation and large-file UX
 
 ## 0.3 EPUB
