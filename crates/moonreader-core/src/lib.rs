@@ -13,7 +13,7 @@ pub use app_info::AppInfo;
 pub use error::CoreError;
 pub use library::{
     BookFormat, BookRecord, CollectionRecord, TagRecord, add_book_to_collection, add_tag_to_book,
-    create_collection, create_tag, get_bookmark, list_collections, list_tags,
+    create_collection, create_tag, get_bookmark, list_books_in_collection, list_collections, list_tags,
     remove_book_from_collection, remove_tag_from_book, store_bookmark,
 };
 
