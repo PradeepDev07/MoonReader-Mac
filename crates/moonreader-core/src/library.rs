@@ -351,7 +351,6 @@ fn extract_epub_metadata(path: &Path) -> Result<ExtractedMetadata, CoreError> {
     })
 }
 
-
 const MAX_COVER_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Resolve a manifest href relative to the package document without permitting traversal.
@@ -443,11 +442,14 @@ fn extract_epub_cover(path: &Path) -> Result<Option<(Vec<u8>, &'static str)>, Co
                 .attribute("properties")
                 .is_some_and(|value| value.split_whitespace().any(|part| part == "cover-image"))
     });
-    let epub2_cover_id = package_doc.descendants().find(|node| {
-        node.is_element()
-            && node.tag_name().name() == "meta"
-            && node.attribute("name") == Some("cover")
-    }).and_then(|node| node.attribute("content"));
+    let epub2_cover_id = package_doc
+        .descendants()
+        .find(|node| {
+            node.is_element()
+                && node.tag_name().name() == "meta"
+                && node.attribute("name") == Some("cover")
+        })
+        .and_then(|node| node.attribute("content"));
     let cover_item = epub3_cover.or_else(|| {
         let id = epub2_cover_id?;
         manifest.descendants().find(|node| {
@@ -463,7 +465,7 @@ fn extract_epub_cover(path: &Path) -> Result<Option<(Vec<u8>, &'static str)>, Co
         return Ok(None);
     };
 
-    let mut entry = match archive.by_name(&member_path) {
+    let entry = match archive.by_name(&member_path) {
         Ok(entry) => entry,
         Err(_) => return Ok(None),
     };
@@ -975,7 +977,9 @@ mod tests {
         let file = std::fs::File::create(&path).expect("fixture should be created");
         let mut archive = zip::ZipWriter::new(file);
         let options = zip::write::SimpleFileOptions::default();
-        archive.start_file("META-INF/container.xml", options).unwrap();
+        archive
+            .start_file("META-INF/container.xml", options)
+            .unwrap();
         archive.write_all(br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OPS/package.opf"/></rootfiles></container>"#).unwrap();
         archive.start_file("OPS/package.opf", options).unwrap();
         archive.write_all(br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><metadata/><manifest><item id="cover" href="images/cover.png" media-type="image/png" properties="cover-image"/></manifest></package>"#).unwrap();
@@ -988,7 +992,7 @@ mod tests {
             .expect("cover extraction should succeed")
             .expect("EPUB3 cover should be found");
         assert_eq!(cover.1, "png");
-        assert_eq!(cover.0, png_header);
+        assert_eq!(cover.0.as_slice(), png_header);
         let _ = std::fs::remove_file(path);
     }
 
