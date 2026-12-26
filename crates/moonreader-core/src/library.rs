@@ -1035,14 +1035,22 @@ mod tests {
 
     #[test]
     fn removes_only_cover_files_owned_by_the_book() {
-        use super::remove_managed_cover;
-        let home = std::env::var_os("HOME").expect("home directory should exist");
-        let cover = std::path::PathBuf::from(home)
-            .join("Library/Application Support/MoonReader/covers")
-            .join("test-book.png");
-        assert!(remove_managed_cover("another-book", Some(cover.to_str().unwrap())).is_ok());
-        assert!(remove_managed_cover("test-book", Some("/tmp/test-book.png")).is_ok());
-        assert!(remove_managed_cover("test-book", None).is_ok());
+        use super::{cover_directory, remove_managed_cover};
+        let book_id = format!("cover-cleanup-{}", uuid::Uuid::new_v4());
+        let directory = cover_directory().unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        let cover = directory.join(format!("{book_id}.png"));
+        std::fs::write(&cover, b"test cover").unwrap();
+
+        remove_managed_cover(&book_id, Some(cover.to_str().unwrap())).unwrap();
+        assert!(!cover.exists());
+
+        let unrelated = std::env::temp_dir().join(format!("{book_id}.png"));
+        std::fs::write(&unrelated, b"keep this file").unwrap();
+        remove_managed_cover(&book_id, Some(unrelated.to_str().unwrap())).unwrap();
+        assert!(unrelated.exists());
+        let _ = std::fs::remove_file(unrelated);
+        assert!(remove_managed_cover(&book_id, None).is_ok());
     }
 
     #[test]
