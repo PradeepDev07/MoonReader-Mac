@@ -25,7 +25,9 @@ struct RootView: View {
     @State private var importCompleted = 0
     @State private var importTotal = 0
     @State private var currentImportDetail = ""
-    @State private var importCancellation: ImportCancellation?\n    @State private var selectedBookForReading: BookRecord?\n    @State private var isReaderPresented = false
+    @State private var importCancellation: ImportCancellation?
+    @State private var selectedBookForReading: BookRecord?
+    @State private var isReaderPresented = false
 
     var body: some View {
         NavigationSplitView {
