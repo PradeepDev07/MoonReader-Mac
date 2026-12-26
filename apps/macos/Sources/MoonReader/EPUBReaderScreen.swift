@@ -1,3 +1,4 @@
+import AppKit
 import MoonReaderCore
 import SwiftUI
 import WebKit
@@ -75,17 +76,125 @@ enum EPUBPageWidth: String, CaseIterable, Identifiable {
     }
 }
 
+enum EPUBLayoutMode: String, CaseIterable, Identifiable {
+    case continuous = "Scroll"
+    case paginated = "Single Page"
+    case twoPage = "Two-Page"
+
+    var id: String { rawValue }
+
+    var coreMode: ReaderLayoutMode {
+        switch self {
+        case .continuous: return .continuous
+        case .paginated: return .paginated
+        case .twoPage: return .twoPage
+        }
+    }
+
+    init(coreMode: ReaderLayoutMode) {
+        switch coreMode {
+        case .continuous: self = .continuous
+        case .paginated: self = .paginated
+        case .twoPage: self = .twoPage
+        }
+    }
+
+    var isPaged: Bool {
+        self != .continuous
+    }
+}
+
 struct EPUBReaderAppearance: Equatable {
     var theme: EPUBReaderTheme = .light
     var fontFamily: EPUBFontFamily = .publisher
     var fontScale: Int = 100
     var lineSpacing: Double = 1.65
     var pageWidth: EPUBPageWidth = .standard
+    var layoutMode: EPUBLayoutMode = .continuous
+
+    init() {}
+
+    init(corePreferences: BookPreferences) {
+        self.theme = EPUBReaderTheme(rawValue: corePreferences.theme) ?? .light
+        self.fontFamily = EPUBFontFamily(rawValue: corePreferences.fontFamily) ?? .publisher
+        self.fontScale = Int(corePreferences.fontScale)
+        self.lineSpacing = corePreferences.lineSpacing
+        self.pageWidth = EPUBPageWidth(rawValue: corePreferences.pageWidth) ?? .standard
+        self.layoutMode = EPUBLayoutMode(coreMode: corePreferences.layoutMode)
+    }
+
+    func toCorePreferences(bookId: String) -> BookPreferences {
+        BookPreferences(
+            bookId: bookId,
+            theme: theme.rawValue,
+            fontFamily: fontFamily.rawValue,
+            fontScale: UInt32(max(80, min(200, fontScale))),
+            lineSpacing: lineSpacing,
+            pageWidth: pageWidth.rawValue,
+            layoutMode: layoutMode.coreMode,
+            updatedAt: 0
+        )
+    }
 
     var css: String {
         let colors = theme.colors
         let fontRule = fontFamily.cssFontFamily.map { "font-family: \($0) !important;" } ?? ""
         let lineHeight = String(format: "%.2f", lineSpacing)
+
+        let layoutCSS: String
+        switch layoutMode {
+        case .continuous:
+            layoutCSS = """
+            html, body {
+                height: auto !important;
+                overflow-x: hidden !important;
+                overflow-y: auto !important;
+            }
+            body {
+                max-width: \(pageWidth.maxWidthCSS) !important;
+                margin: 0 auto !important;
+                padding: 1.5rem max(1.25rem, 4vw) !important;
+                box-sizing: border-box !important;
+                column-count: auto !important;
+                column-width: auto !important;
+            }
+            """
+        case .paginated:
+            layoutCSS = """
+            html {
+                height: 100vh !important;
+                overflow: hidden !important;
+            }
+            body {
+                height: calc(100vh - 3rem) !important;
+                margin: 0 !important;
+                padding: 1.5rem 2.5rem !important;
+                box-sizing: border-box !important;
+                column-width: calc(100vw - 5rem) !important;
+                column-gap: 5rem !important;
+                column-fill: auto !important;
+                max-width: none !important;
+            }
+            """
+        case .twoPage:
+            layoutCSS = """
+            html {
+                height: 100vh !important;
+                overflow: hidden !important;
+            }
+            body {
+                height: calc(100vh - 3rem) !important;
+                margin: 0 !important;
+                padding: 1.5rem 2.5rem !important;
+                box-sizing: border-box !important;
+                column-width: calc((100vw - 7.5rem) / 2) !important;
+                column-gap: 2.5rem !important;
+                column-fill: auto !important;
+                max-width: none !important;
+            }
+            """
+        }
+
         return """
         html, body {
             background: \(colors.background) !important;
@@ -94,23 +203,20 @@ struct EPUBReaderAppearance: Equatable {
             line-height: \(lineHeight) !important;
             \(fontRule)
         }
-        body {
-            max-width: \(pageWidth.maxWidthCSS) !important;
-            margin: 0 auto !important;
-            padding: 1.5rem max(1.25rem, 4vw) !important;
-            box-sizing: border-box !important;
-        }
+        \(layoutCSS)
         p, li, blockquote, div, span {
             line-height: \(lineHeight) !important;
             \(fontRule)
         }
+        h1, h2, h3, img, figure { break-inside: avoid !important; }
         a { color: \(colors.link) !important; }
-        img, svg { max-width: 100% !important; height: auto !important; }
+        img, svg { max-width: 100% !important; max-height: 85vh !important; height: auto !important; }
         """
     }
 
     var styleInjectionScript: String {
         let encodedCSS = Self.javascriptStringLiteral(css)
+        let pagedLiteral = layoutMode.isPaged ? "true" : "false"
         return """
         (() => {
             const styleId = 'moonreader-reader-style';
@@ -121,6 +227,10 @@ struct EPUBReaderAppearance: Equatable {
                 (document.head || document.documentElement).appendChild(style);
             }
             style.textContent = \(encodedCSS);
+            window.__moonreaderIsPaged = \(pagedLiteral);
+            if (window.__moonreaderReportState) {
+                setTimeout(window.__moonreaderReportState, 60);
+            }
         })();
         """
     }
@@ -140,6 +250,8 @@ struct EPUBLocationSnapshot: Equatable {
     var anchor: String
     var quote: String
     var scrollFraction: Double
+    var pageIndex: Int = 0
+    var pageCount: Int = 1
 }
 
 struct EPUBLocationRestoreTarget: Equatable {
@@ -149,6 +261,7 @@ struct EPUBLocationRestoreTarget: Equatable {
     let scrollFraction: Double
     let searchQuery: String?
     let searchOccurrence: Int
+    let startAtLastPage: Bool
 
     static func position(
         anchor: String,
@@ -161,7 +274,8 @@ struct EPUBLocationRestoreTarget: Equatable {
             quote: quote,
             scrollFraction: scrollFraction,
             searchQuery: nil,
-            searchOccurrence: 0
+            searchOccurrence: 0,
+            startAtLastPage: false
         )
     }
 
@@ -172,7 +286,20 @@ struct EPUBLocationRestoreTarget: Equatable {
             quote: "",
             scrollFraction: 0,
             searchQuery: query,
-            searchOccurrence: occurrence
+            searchOccurrence: occurrence,
+            startAtLastPage: false
+        )
+    }
+
+    static func chapterEnd() -> EPUBLocationRestoreTarget {
+        EPUBLocationRestoreTarget(
+            id: UUID(),
+            anchor: "",
+            quote: "",
+            scrollFraction: 1.0,
+            searchQuery: nil,
+            searchOccurrence: 0,
+            startAtLastPage: true
         )
     }
 }
@@ -185,6 +312,10 @@ private enum ReaderSidebarTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private final class WebViewControllerBridge: ObservableObject {
+    weak var webView: WKWebView?
+}
+
 struct EPUBReaderScreen: View {
     let book: BookRecord
     @Environment(\.dismiss) private var dismiss
@@ -195,6 +326,7 @@ struct EPUBReaderScreen: View {
     @State private var showSidebar = true
     @State private var sidebarTab: ReaderSidebarTab = .contents
     @State private var showTypographyPopover = false
+    @State private var hasLoadedPreferences = false
 
     @State private var currentLocation = EPUBLocationSnapshot(
         anchor: "/0",
@@ -206,6 +338,8 @@ struct EPUBReaderScreen: View {
     @State private var searchQuery = ""
     @State private var searchResults: [EpubSearchMatch] = []
     @State private var isSearching = false
+    @State private var sessionStartedAt = Date()
+    @StateObject private var webBridge = WebViewControllerBridge()
 
     private var currentChapterIndex: Int {
         contents?.readingOrder.firstIndex(where: { $0.href == selectedHref }) ?? 0
@@ -217,6 +351,13 @@ struct EPUBReaderScreen: View {
             return nav.title
         }
         return "Chapter \(currentChapterIndex + 1)"
+    }
+
+    private var overallProgressFraction: Double {
+        guard let count = contents?.readingOrder.count, count > 0 else { return 0 }
+        let chapterBase = Double(currentChapterIndex)
+        let chapterSpan = currentLocation.scrollFraction
+        return min(1.0, max(0.0, (chapterBase + chapterSpan) / Double(count)))
     }
 
     var body: some View {
@@ -236,12 +377,18 @@ struct EPUBReaderScreen: View {
                             resourcePath: chapterHref,
                             appearance: appearance,
                             restoreTarget: restoreTarget,
+                            bridge: webBridge,
                             onLocationChanged: { snapshot in
                                 currentLocation = snapshot
                                 persistPosition(chapterHref: chapterHref, snapshot: snapshot)
+                            },
+                            onPageBoundary: { delta in
+                                moveChapter(by: delta, contents: contents, enterFromEnd: delta < 0)
                             }
                         )
                     }
+                    Divider()
+                    readerStatusBar(contents: contents)
                 }
             } else if let errorMessage {
                 VStack(spacing: 12) {
@@ -261,17 +408,48 @@ struct EPUBReaderScreen: View {
             }
         }
         .navigationTitle(book.title)
-        .frame(minWidth: 820, minHeight: 540)
+        .frame(minWidth: 860, minHeight: 560)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Close") {
-                    persistCurrentChapterOnExit()
+                    finishReadingSession()
                     dismiss()
                 }
+                .keyboardShortcut(.escape, modifiers: [])
             }
         }
-        .onAppear(perform: loadPackage)
-        .onDisappear(perform: persistCurrentChapterOnExit)
+        .onAppear {
+            sessionStartedAt = Date()
+            loadPackage()
+        }
+        .onDisappear(perform: finishReadingSession)
+        .onChange(of: appearance) { newValue in
+            guard hasLoadedPreferences else { return }
+            _ = try? saveBookPreferences(prefs: newValue.toCorePreferences(bookId: book.id))
+        }
+    }
+
+    private func readerStatusBar(contents: EpubContents) -> some View {
+        HStack {
+            Text(currentChapterTitle)
+                .lineLimit(1)
+            Spacer()
+            if appearance.layoutMode.isPaged {
+                Text("Page \(currentLocation.pageIndex + 1) of \(max(1, currentLocation.pageCount))")
+                    .monospacedDigit()
+                Text("·")
+            }
+            Text("\(Int((overallProgressFraction * 100).rounded()))% complete")
+                .monospacedDigit()
+            Text("·")
+            Text("Chapter \(currentChapterIndex + 1)/\(contents.readingOrder.count)")
+                .monospacedDigit()
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(.bar)
     }
 
     @ViewBuilder
@@ -329,7 +507,7 @@ struct EPUBReaderScreen: View {
             Divider()
 
             if bookmarks.isEmpty {
-                Text("Press Add Here or the bookmark button to save your spot.")
+                Text("Press Add Here or ⌘B to bookmark this spot.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -423,7 +601,7 @@ struct EPUBReaderScreen: View {
 
     @ViewBuilder
     private func readerControls(contents: EpubContents) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button {
                 showSidebar.toggle()
             } label: {
@@ -432,23 +610,33 @@ struct EPUBReaderScreen: View {
             .help("Toggle reader sidebar")
 
             Button {
-                moveChapter(by: -1, contents: contents)
+                stepPageOrChapter(delta: -1, contents: contents)
             } label: {
                 Label("Previous", systemImage: "chevron.left")
             }
-            .disabled(currentChapterIndex == 0)
-
-            Text("Chapter \(currentChapterIndex + 1) of \(contents.readingOrder.count)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+            .keyboardShortcut(.leftArrow, modifiers: [])
+            .disabled(currentChapterIndex == 0 && (!appearance.layoutMode.isPaged || currentLocation.pageIndex == 0))
+            .help("Previous page or chapter (←)")
 
             Button {
-                moveChapter(by: 1, contents: contents)
+                stepPageOrChapter(delta: 1, contents: contents)
             } label: {
                 Label("Next", systemImage: "chevron.right")
             }
-            .disabled(currentChapterIndex >= contents.readingOrder.count - 1)
+            .keyboardShortcut(.rightArrow, modifiers: [])
+            .disabled(
+                currentChapterIndex >= contents.readingOrder.count - 1
+                    && (!appearance.layoutMode.isPaged || currentLocation.pageIndex >= max(0, currentLocation.pageCount - 1))
+            )
+            .help("Next page or chapter (→)")
+
+            Picker("Layout", selection: $appearance.layoutMode) {
+                ForEach(EPUBLayoutMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 230)
 
             Spacer()
 
@@ -477,27 +665,29 @@ struct EPUBReaderScreen: View {
                 }
             }
             .labelsHidden()
-            .frame(width: 125)
+            .frame(width: 118)
 
             Button {
                 appearance.fontScale = max(80, appearance.fontScale - 10)
             } label: {
                 Image(systemName: "textformat.size.smaller")
             }
-            .help("Decrease text size")
+            .keyboardShortcut("-", modifiers: [.command])
+            .help("Decrease text size (⌘-)")
             .disabled(appearance.fontScale <= 80)
 
             Text("\(appearance.fontScale)%")
                 .font(.caption)
                 .monospacedDigit()
-                .frame(width: 42)
+                .frame(width: 40)
 
             Button {
                 appearance.fontScale = min(200, appearance.fontScale + 10)
             } label: {
                 Image(systemName: "textformat.size.larger")
             }
-            .help("Increase text size")
+            .keyboardShortcut("=", modifiers: [.command])
+            .help("Increase text size (⌘=)")
             .disabled(appearance.fontScale >= 200)
 
             Button {
@@ -522,9 +712,11 @@ struct EPUBReaderScreen: View {
                     Text(family.rawValue).tag(family)
                 }
             }
-            Picker("Page Width", selection: $appearance.pageWidth) {
-                ForEach(EPUBPageWidth.allCases) { width in
-                    Text(width.rawValue).tag(width)
+            if !appearance.layoutMode.isPaged {
+                Picker("Page Width", selection: $appearance.pageWidth) {
+                    ForEach(EPUBPageWidth.allCases) { width in
+                        Text(width.rawValue).tag(width)
+                    }
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -543,10 +735,23 @@ struct EPUBReaderScreen: View {
         .padding(8)
     }
 
-    private func moveChapter(by offset: Int, contents: EpubContents) {
+    private func stepPageOrChapter(delta: Int, contents: EpubContents) {
+        if appearance.layoutMode.isPaged, let webView = webBridge.webView {
+            EPUBWebView.evaluatePageTurn(delta: delta, in: webView) { boundaryDelta in
+                moveChapter(by: boundaryDelta, contents: contents, enterFromEnd: boundaryDelta < 0)
+            }
+        } else {
+            moveChapter(by: delta, contents: contents, enterFromEnd: false)
+        }
+    }
+
+    private func moveChapter(by offset: Int, contents: EpubContents, enterFromEnd: Bool) {
         let nextIndex = currentChapterIndex + offset
         guard contents.readingOrder.indices.contains(nextIndex) else { return }
-        navigateToChapter(contents.readingOrder[nextIndex].href, target: nil)
+        navigateToChapter(
+            contents.readingOrder[nextIndex].href,
+            target: enterFromEnd && appearance.layoutMode.isPaged ? .chapterEnd() : nil
+        )
     }
 
     private func navigateToChapter(_ href: String, target: EPUBLocationRestoreTarget?) {
@@ -565,6 +770,11 @@ struct EPUBReaderScreen: View {
 
     private func loadPackage() {
         do {
+            if let prefs = try? getBookPreferences(bookId: book.id) {
+                appearance = EPUBReaderAppearance(corePreferences: prefs)
+            }
+            hasLoadedPreferences = true
+
             let package = try inspectEpub(filePath: book.filePath)
             contents = package
             bookmarks = (try? listReaderBookmarks(bookId: book.id)) ?? []
@@ -607,9 +817,22 @@ struct EPUBReaderScreen: View {
         )
     }
 
-    private func persistCurrentChapterOnExit() {
-        guard let href = selectedHref else { return }
-        persistPosition(chapterHref: href, snapshot: currentLocation)
+    private func finishReadingSession() {
+        if let href = selectedHref {
+            persistPosition(chapterHref: href, snapshot: currentLocation)
+        }
+        let ended = Date()
+        let startTs = Int64(sessionStartedAt.timeIntervalSince1970)
+        let endTs = Int64(ended.timeIntervalSince1970)
+        if endTs >= startTs {
+            try? recordReadingSession(
+                bookId: book.id,
+                startedAt: startTs,
+                endedAt: endTs,
+                progressFraction: overallProgressFraction
+            )
+            sessionStartedAt = ended
+        }
     }
 
     private func addBookmarkAtCurrentLocation() {
@@ -663,22 +886,77 @@ struct EPUBReaderScreen: View {
     }
 }
 
+private final class ReaderWKWebView: WKWebView {
+    var isPagedMode = false
+    var onSwipePageTurn: ((Int) -> Void)?
+    private var lastSwipeAt = Date.distantPast
+    private var accumulatedDeltaX: CGFloat = 0
+
+    override func scrollWheel(with event: NSEvent) {
+        guard isPagedMode else {
+            super.scrollWheel(with: event)
+            return
+        }
+
+        if event.phase == .ended || event.phase == .cancelled {
+            accumulatedDeltaX = 0
+            return
+        }
+
+        let deltaX = event.scrollingDeltaX
+        let deltaY = event.scrollingDeltaY
+        let primaryDelta = abs(deltaX) > abs(deltaY) ? deltaX : deltaY
+        accumulatedDeltaX += primaryDelta
+
+        let now = Date()
+        if abs(accumulatedDeltaX) >= 24 && now.timeIntervalSince(lastSwipeAt) >= 0.25 {
+            lastSwipeAt = now
+            let direction = accumulatedDeltaX < 0 ? 1 : -1
+            accumulatedDeltaX = 0
+            onSwipePageTurn?(direction)
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if isPagedMode {
+            switch event.keyCode {
+            case 123, 116: // Left arrow, Page Up
+                onSwipePageTurn?(-1)
+                return
+            case 124, 121: // Right arrow, Page Down
+                onSwipePageTurn?(1)
+                return
+            case 49: // Space / Shift+Space
+                let backward = event.modifierFlags.contains(.shift)
+                onSwipePageTurn?(backward ? -1 : 1)
+                return
+            default:
+                break
+            }
+        }
+        super.keyDown(with: event)
+    }
+}
+
 private struct EPUBWebView: NSViewRepresentable {
     let filePath: String
     let resourcePath: String
     let appearance: EPUBReaderAppearance
     let restoreTarget: EPUBLocationRestoreTarget?
+    let bridge: WebViewControllerBridge
     let onLocationChanged: (EPUBLocationSnapshot) -> Void
+    let onPageBoundary: (Int) -> Void
 
     func makeCoordinator() -> NavigationCoordinator {
         NavigationCoordinator(
             appearance: appearance,
             restoreTarget: restoreTarget,
-            onLocationChanged: onLocationChanged
+            onLocationChanged: onLocationChanged,
+            onPageBoundary: onPageBoundary
         )
     }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> ReaderWKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
 
@@ -708,19 +986,28 @@ private struct EPUBWebView: NSViewRepresentable {
             forURLScheme: "moonreader-epub"
         )
 
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = ReaderWKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.underPageBackgroundColor = appearance.theme.nsBackgroundColor
+        webView.isPagedMode = appearance.layoutMode.isPaged
+        webView.onSwipePageTurn = { [weak webView, weak coordinator = context.coordinator] delta in
+            guard let webView, let coordinator else { return }
+            coordinator.turnPage(delta: delta, in: webView)
+        }
+        bridge.webView = webView
         return webView
     }
 
-    func updateNSView(_ webView: WKWebView, context: Context) {
+    func updateNSView(_ webView: ReaderWKWebView, context: Context) {
         let appearanceChanged = context.coordinator.appearance != appearance
         let targetChanged = context.coordinator.restoreTarget?.id != restoreTarget?.id
         context.coordinator.appearance = appearance
         context.coordinator.restoreTarget = restoreTarget
         context.coordinator.onLocationChanged = onLocationChanged
+        context.coordinator.onPageBoundary = onPageBoundary
+        webView.isPagedMode = appearance.layoutMode.isPaged
         webView.underPageBackgroundColor = appearance.theme.nsBackgroundColor
+        bridge.webView = webView
 
         if let url = Self.resourceURL(resourcePath), webView.url != url {
             webView.load(URLRequest(url: url))
@@ -731,6 +1018,23 @@ private struct EPUBWebView: NSViewRepresentable {
             if targetChanged, let target = restoreTarget {
                 context.coordinator.applyRestoreTarget(target, to: webView)
             }
+        }
+    }
+
+    static func evaluatePageTurn(
+        delta: Int,
+        in webView: WKWebView,
+        onBoundary: @escaping (Int) -> Void
+    ) {
+        let script = "window.__moonreaderTurnPage ? window.__moonreaderTurnPage(\(delta)) : { boundary: \(delta > 0 ? "'next'" : "'prev'") };"
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+            guard case .success(let value) = result,
+                  let dict = value as? [String: Any],
+                  let boundary = dict["boundary"] as? String
+            else {
+                return
+            }
+            onBoundary(boundary == "next" ? 1 : -1)
         }
     }
 
@@ -767,31 +1071,75 @@ private struct EPUBWebView: NSViewRepresentable {
             for (const el of blocks) {
                 const rect = el.getBoundingClientRect();
                 const text = (el.innerText || '').trim();
-                if (text.length > 0 && rect.bottom > 10 && rect.top < window.innerHeight) {
+                if (text.length > 0 && rect.right > 0 && rect.left < window.innerWidth && rect.bottom > 10 && rect.top < window.innerHeight) {
                     return el;
                 }
             }
             return document.body;
         }
 
-        let timer = null;
+        function getPageMetrics() {
+            const root = document.documentElement;
+            const stride = Math.max(1, window.innerWidth);
+            const totalScroll = Math.max(stride, root.scrollWidth);
+            const pageCount = Math.max(1, Math.ceil((totalScroll - 4) / stride));
+            const pageIndex = Math.max(0, Math.min(pageCount - 1, Math.round(root.scrollLeft / stride)));
+            return { pageIndex, pageCount, stride };
+        }
+
         function report() {
-            const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-            const fraction = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+            let fraction = 0;
+            let pageIndex = 0;
+            let pageCount = 1;
+            if (window.__moonreaderIsPaged) {
+                const metrics = getPageMetrics();
+                pageIndex = metrics.pageIndex;
+                pageCount = metrics.pageCount;
+                fraction = pageCount > 1 ? pageIndex / (pageCount - 1) : 0;
+            } else {
+                const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+                fraction = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+            }
             const el = firstVisibleBlock();
             const anchor = el ? computeAnchor(el) : '/0';
             const quote = el ? (el.innerText || '').trim().slice(0, 120) : '';
             window.webkit.messageHandlers.moonreaderPosition.postMessage({
                 anchor,
                 quote,
-                scrollFraction: fraction
+                scrollFraction: fraction,
+                pageIndex,
+                pageCount
             });
         }
 
+        window.__moonreaderReportState = report;
+
+        window.__moonreaderTurnPage = (delta) => {
+            if (!window.__moonreaderIsPaged) {
+                return { boundary: delta > 0 ? 'next' : 'prev' };
+            }
+            const metrics = getPageMetrics();
+            const nextPage = metrics.pageIndex + delta;
+            if (nextPage < 0) {
+                return { boundary: 'prev' };
+            }
+            if (nextPage >= metrics.pageCount) {
+                return { boundary: 'next' };
+            }
+            document.documentElement.scrollLeft = nextPage * metrics.stride;
+            report();
+            return { turned: true, pageIndex: nextPage, pageCount: metrics.pageCount };
+        };
+
+        let timer = null;
         window.addEventListener('scroll', () => {
             clearTimeout(timer);
-            timer = setTimeout(report, 350);
+            timer = setTimeout(report, 300);
         }, { passive: true });
+        window.addEventListener('resize', () => {
+            clearTimeout(timer);
+            timer = setTimeout(report, 150);
+        });
     })();
     """
 
@@ -799,16 +1147,19 @@ private struct EPUBWebView: NSViewRepresentable {
         var appearance: EPUBReaderAppearance
         var restoreTarget: EPUBLocationRestoreTarget?
         var onLocationChanged: (EPUBLocationSnapshot) -> Void
+        var onPageBoundary: (Int) -> Void
         private var lastAppliedTargetID: UUID?
 
         init(
             appearance: EPUBReaderAppearance,
             restoreTarget: EPUBLocationRestoreTarget?,
-            onLocationChanged: @escaping (EPUBLocationSnapshot) -> Void
+            onLocationChanged: @escaping (EPUBLocationSnapshot) -> Void,
+            onPageBoundary: @escaping (Int) -> Void
         ) {
             self.appearance = appearance
             self.restoreTarget = restoreTarget
             self.onLocationChanged = onLocationChanged
+            self.onPageBoundary = onPageBoundary
         }
 
         func applyAppearance(to webView: WKWebView) {
@@ -819,13 +1170,28 @@ private struct EPUBWebView: NSViewRepresentable {
             ) { _ in }
         }
 
+        func turnPage(delta: Int, in webView: WKWebView) {
+            EPUBWebView.evaluatePageTurn(delta: delta, in: webView) { [weak self] direction in
+                self?.onPageBoundary(direction)
+            }
+        }
+
         func applyRestoreTarget(_ target: EPUBLocationRestoreTarget, to webView: WKWebView) {
             lastAppliedTargetID = target.id
             let anchorLit = EPUBReaderAppearance.javascriptStringLiteral(target.anchor)
             let quoteLit = EPUBReaderAppearance.javascriptStringLiteral(target.quote)
             let queryLit = EPUBReaderAppearance.javascriptStringLiteral(target.searchQuery ?? "")
+            let startAtLastPage = target.startAtLastPage ? "true" : "false"
             let script = """
             (() => {
+                if (\(startAtLastPage) && window.__moonreaderIsPaged) {
+                    const stride = Math.max(1, window.innerWidth);
+                    const pageCount = Math.max(1, Math.ceil((document.documentElement.scrollWidth - 4) / stride));
+                    document.documentElement.scrollLeft = (pageCount - 1) * stride;
+                    if (window.__moonreaderReportState) window.__moonreaderReportState();
+                    return;
+                }
+
                 const searchQuery = \(queryLit);
                 if (searchQuery) {
                     const lowerQuery = searchQuery.toLowerCase();
@@ -847,8 +1213,9 @@ private struct EPUBWebView: NSViewRepresentable {
                                 sel.removeAllRanges();
                                 sel.addRange(range);
                                 if (node.parentElement) {
-                                    node.parentElement.scrollIntoView({ block: 'center' });
+                                    node.parentElement.scrollIntoView({ block: 'center', inline: 'start' });
                                 }
+                                if (window.__moonreaderReportState) window.__moonreaderReportState();
                                 return;
                             }
                             seen++;
@@ -869,7 +1236,8 @@ private struct EPUBWebView: NSViewRepresentable {
                         cur = cur.children[idx];
                     }
                     if (cur) {
-                        cur.scrollIntoView({ block: 'start' });
+                        cur.scrollIntoView({ block: 'start', inline: 'start' });
+                        if (window.__moonreaderReportState) window.__moonreaderReportState();
                         return;
                     }
                 }
@@ -880,14 +1248,23 @@ private struct EPUBWebView: NSViewRepresentable {
                     const blocks = document.body.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote, div');
                     for (const el of blocks) {
                         if ((el.innerText || '').toLowerCase().includes(snippet)) {
-                            el.scrollIntoView({ block: 'start' });
+                            el.scrollIntoView({ block: 'start', inline: 'start' });
+                            if (window.__moonreaderReportState) window.__moonreaderReportState();
                             return;
                         }
                     }
                 }
 
-                const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-                window.scrollTo(0, maxScroll * \(target.scrollFraction));
+                if (window.__moonreaderIsPaged) {
+                    const stride = Math.max(1, window.innerWidth);
+                    const pageCount = Math.max(1, Math.ceil((document.documentElement.scrollWidth - 4) / stride));
+                    const targetPage = Math.round((pageCount - 1) * \(target.scrollFraction));
+                    document.documentElement.scrollLeft = targetPage * stride;
+                } else {
+                    const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+                    window.scrollTo(0, maxScroll * \(target.scrollFraction));
+                }
+                if (window.__moonreaderReportState) window.__moonreaderReportState();
             })();
             """
             webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { _ in }
@@ -922,11 +1299,15 @@ private struct EPUBWebView: NSViewRepresentable {
             else {
                 return
             }
+            let pageIndex = (body["pageIndex"] as? Int) ?? 0
+            let pageCount = max(1, (body["pageCount"] as? Int) ?? 1)
             onLocationChanged(
                 EPUBLocationSnapshot(
                     anchor: anchor,
                     quote: quote,
-                    scrollFraction: fraction
+                    scrollFraction: fraction,
+                    pageIndex: pageIndex,
+                    pageCount: pageCount
                 )
             )
         }

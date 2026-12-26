@@ -277,6 +277,48 @@ pub(crate) fn open_database(path: &Path) -> Result<Connection, CoreError> {
             .map_err(|error| CoreError::Storage(error.to_string()))?;
     }
 
+    // Migration 6: per-book reading preferences and reading session history/statistics.
+    if version < 6 {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS book_preferences (
+                     book_id TEXT PRIMARY KEY NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                     theme TEXT NOT NULL DEFAULT 'Light',
+                     font_family TEXT NOT NULL DEFAULT 'Publisher',
+                     font_scale INTEGER NOT NULL DEFAULT 100,
+                     line_spacing REAL NOT NULL DEFAULT 1.65,
+                     page_width TEXT NOT NULL DEFAULT 'Standard',
+                     layout_mode TEXT NOT NULL DEFAULT 'continuous',
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS reading_sessions (
+                     id TEXT PRIMARY KEY NOT NULL,
+                     book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                     started_at INTEGER NOT NULL,
+                     ended_at INTEGER NOT NULL,
+                     duration_seconds INTEGER NOT NULL,
+                     progress_fraction REAL NOT NULL DEFAULT 0.0
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_reading_sessions_book
+                     ON reading_sessions(book_id, ended_at DESC);
+                 CREATE INDEX IF NOT EXISTS idx_reading_sessions_ended
+                     ON reading_sessions(ended_at DESC);",
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (6, ?1)",
+                [unix_timestamp()],
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+    }
+
     Ok(connection)
 }
 
@@ -312,7 +354,7 @@ fn identify_format(path: &Path, header: &[u8]) -> Result<BookFormat, CoreError> 
     }
 }
 
-fn record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
+pub(crate) fn record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
     let format: String = row.get(2)?;
     let format = BookFormat::from_str(&format).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error))
@@ -1488,7 +1530,7 @@ mod tests {
                 row.get(0)
             })
             .expect("migration version should be queryable");
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }
@@ -1548,7 +1590,7 @@ mod tests {
 
         assert_eq!(title, "Existing Book");
         assert_eq!(bookmark, "bookmark");
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }

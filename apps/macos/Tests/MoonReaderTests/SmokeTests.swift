@@ -1,3 +1,4 @@
+import MoonReaderCore
 import XCTest
 @testable import MoonReader
 
@@ -42,5 +43,28 @@ final class SmokeTests: XCTestCase {
         let hit = EPUBLocationRestoreTarget.searchHit(query: "Ishmael", occurrence: 2)
         XCTAssertEqual(hit.searchQuery, "Ishmael")
         XCTAssertEqual(hit.searchOccurrence, 2)
+    }
+
+    func testLayoutModesGeneratePagedAndTwoPageCSSAndCoreRoundTrip() {
+        var appearance = EPUBReaderAppearance()
+        appearance.layoutMode = .paginated
+        XCTAssertTrue(appearance.layoutMode.isPaged)
+        XCTAssertTrue(appearance.css.contains("column-width: calc(100vw - 5rem)"))
+
+        appearance.layoutMode = .twoPage
+        XCTAssertTrue(appearance.css.contains("column-width: calc((100vw - 7.5rem) / 2)"))
+
+        let corePrefs = appearance.toCorePreferences(bookId: "book-42")
+        XCTAssertEqual(corePrefs.layoutMode, .twoPage)
+        let restored = EPUBReaderAppearance(corePreferences: corePrefs)
+        XCTAssertEqual(restored.layoutMode, .twoPage)
+        XCTAssertEqual(restored.theme, appearance.theme)
+    }
+
+    func testReadingDurationFormatting() {
+        XCTAssertEqual(MoonReaderFormatters.readingDuration(seconds: 45), "45s")
+        XCTAssertEqual(MoonReaderFormatters.readingDuration(seconds: 180), "3m")
+        XCTAssertEqual(MoonReaderFormatters.readingDuration(seconds: 3600), "1h")
+        XCTAssertEqual(MoonReaderFormatters.readingDuration(seconds: 5400), "1h 30m")
     }
 }

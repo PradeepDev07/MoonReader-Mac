@@ -24,8 +24,11 @@ pub use library::{
     update_book_metadata,
 };
 pub use reader::{
-    EpubSearchMatch, ReaderBookmark, ReadingPosition, add_reader_bookmark, delete_reader_bookmark,
-    get_reading_position, list_reader_bookmarks, save_reading_position, search_epub_text,
+    BookPreferences, EpubSearchMatch, ReaderBookmark, ReaderLayoutMode, ReadingHistoryEntry,
+    ReadingPosition, ReadingStatistics, add_reader_bookmark, delete_reader_bookmark,
+    get_book_preferences, get_reading_position, get_reading_statistics, list_reader_bookmarks,
+    list_recent_reading_history, record_reading_session, save_book_preferences,
+    save_reading_position, search_epub_text,
 };
 
 /// Return immutable application identity and runtime platform information.

@@ -763,6 +763,87 @@ public func FfiConverterTypeArchiveSummary_lift(_ buf: RustBuffer) throws -> Arc
 }
 
 
+/**
+ * Per-book typography, theme, and layout preferences.
+ */
+public struct BookPreferences: Equatable, Hashable {
+    public var bookId: String
+    public var theme: String
+    public var fontFamily: String
+    public var fontScale: UInt32
+    public var lineSpacing: Double
+    public var pageWidth: String
+    public var layoutMode: ReaderLayoutMode
+    public var updatedAt: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(bookId: String, theme: String, fontFamily: String, fontScale: UInt32, lineSpacing: Double, pageWidth: String, layoutMode: ReaderLayoutMode, updatedAt: Int64) {
+        self.bookId = bookId
+        self.theme = theme
+        self.fontFamily = fontFamily
+        self.fontScale = fontScale
+        self.lineSpacing = lineSpacing
+        self.pageWidth = pageWidth
+        self.layoutMode = layoutMode
+        self.updatedAt = updatedAt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BookPreferences: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBookPreferences: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BookPreferences {
+        return
+            try BookPreferences(
+                bookId: FfiConverterString.read(from: &buf), 
+                theme: FfiConverterString.read(from: &buf), 
+                fontFamily: FfiConverterString.read(from: &buf), 
+                fontScale: FfiConverterUInt32.read(from: &buf), 
+                lineSpacing: FfiConverterDouble.read(from: &buf), 
+                pageWidth: FfiConverterString.read(from: &buf), 
+                layoutMode: FfiConverterTypeReaderLayoutMode.read(from: &buf), 
+                updatedAt: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BookPreferences, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.bookId, into: &buf)
+        FfiConverterString.write(value.theme, into: &buf)
+        FfiConverterString.write(value.fontFamily, into: &buf)
+        FfiConverterUInt32.write(value.fontScale, into: &buf)
+        FfiConverterDouble.write(value.lineSpacing, into: &buf)
+        FfiConverterString.write(value.pageWidth, into: &buf)
+        FfiConverterTypeReaderLayoutMode.write(value.layoutMode, into: &buf)
+        FfiConverterInt64.write(value.updatedAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBookPreferences_lift(_ buf: RustBuffer) throws -> BookPreferences {
+    return try FfiConverterTypeBookPreferences.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeBookPreferences_lower(_ value: BookPreferences) -> RustBuffer {
+    return FfiConverterTypeBookPreferences.lower(value)
+}
+
+
 public struct BookRecord: Equatable, Hashable {
     public var id: String
     public var title: String
@@ -1305,6 +1386,83 @@ public func FfiConverterTypeReaderBookmark_lift(_ buf: RustBuffer) throws -> Rea
 
 
 /**
+ * Summary row for a recently read book, combining catalog metadata, sessions, and position.
+ */
+public struct ReadingHistoryEntry: Equatable, Hashable {
+    public var book: BookRecord
+    public var lastReadAt: Int64
+    public var totalSeconds: UInt64
+    public var sessionCount: UInt64
+    public var progressFraction: Double
+    public var chapterHref: String?
+    public var spineIndex: UInt32?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(book: BookRecord, lastReadAt: Int64, totalSeconds: UInt64, sessionCount: UInt64, progressFraction: Double, chapterHref: String?, spineIndex: UInt32?) {
+        self.book = book
+        self.lastReadAt = lastReadAt
+        self.totalSeconds = totalSeconds
+        self.sessionCount = sessionCount
+        self.progressFraction = progressFraction
+        self.chapterHref = chapterHref
+        self.spineIndex = spineIndex
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReadingHistoryEntry: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReadingHistoryEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReadingHistoryEntry {
+        return
+            try ReadingHistoryEntry(
+                book: FfiConverterTypeBookRecord.read(from: &buf), 
+                lastReadAt: FfiConverterInt64.read(from: &buf), 
+                totalSeconds: FfiConverterUInt64.read(from: &buf), 
+                sessionCount: FfiConverterUInt64.read(from: &buf), 
+                progressFraction: FfiConverterDouble.read(from: &buf), 
+                chapterHref: FfiConverterOptionString.read(from: &buf), 
+                spineIndex: FfiConverterOptionUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReadingHistoryEntry, into buf: inout [UInt8]) {
+        FfiConverterTypeBookRecord.write(value.book, into: &buf)
+        FfiConverterInt64.write(value.lastReadAt, into: &buf)
+        FfiConverterUInt64.write(value.totalSeconds, into: &buf)
+        FfiConverterUInt64.write(value.sessionCount, into: &buf)
+        FfiConverterDouble.write(value.progressFraction, into: &buf)
+        FfiConverterOptionString.write(value.chapterHref, into: &buf)
+        FfiConverterOptionUInt32.write(value.spineIndex, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReadingHistoryEntry_lift(_ buf: RustBuffer) throws -> ReadingHistoryEntry {
+    return try FfiConverterTypeReadingHistoryEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReadingHistoryEntry_lower(_ value: ReadingHistoryEntry) -> RustBuffer {
+    return FfiConverterTypeReadingHistoryEntry.lower(value)
+}
+
+
+/**
  * Persistent, structural reading location inside an EPUB book.
  */
 public struct ReadingPosition: Equatable, Hashable {
@@ -1378,6 +1536,79 @@ public func FfiConverterTypeReadingPosition_lift(_ buf: RustBuffer) throws -> Re
 #endif
 @Sendable public func FfiConverterTypeReadingPosition_lower(_ value: ReadingPosition) -> RustBuffer {
     return FfiConverterTypeReadingPosition.lower(value)
+}
+
+
+/**
+ * Aggregate reading statistics across the local library.
+ */
+public struct ReadingStatistics: Equatable, Hashable {
+    public var totalReadingSeconds: UInt64
+    public var totalSessions: UInt64
+    public var booksStarted: UInt64
+    public var booksCompleted: UInt64
+    public var activeDaysStreak: UInt64
+    public var todayReadingSeconds: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(totalReadingSeconds: UInt64, totalSessions: UInt64, booksStarted: UInt64, booksCompleted: UInt64, activeDaysStreak: UInt64, todayReadingSeconds: UInt64) {
+        self.totalReadingSeconds = totalReadingSeconds
+        self.totalSessions = totalSessions
+        self.booksStarted = booksStarted
+        self.booksCompleted = booksCompleted
+        self.activeDaysStreak = activeDaysStreak
+        self.todayReadingSeconds = todayReadingSeconds
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReadingStatistics: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReadingStatistics: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReadingStatistics {
+        return
+            try ReadingStatistics(
+                totalReadingSeconds: FfiConverterUInt64.read(from: &buf), 
+                totalSessions: FfiConverterUInt64.read(from: &buf), 
+                booksStarted: FfiConverterUInt64.read(from: &buf), 
+                booksCompleted: FfiConverterUInt64.read(from: &buf), 
+                activeDaysStreak: FfiConverterUInt64.read(from: &buf), 
+                todayReadingSeconds: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReadingStatistics, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.totalReadingSeconds, into: &buf)
+        FfiConverterUInt64.write(value.totalSessions, into: &buf)
+        FfiConverterUInt64.write(value.booksStarted, into: &buf)
+        FfiConverterUInt64.write(value.booksCompleted, into: &buf)
+        FfiConverterUInt64.write(value.activeDaysStreak, into: &buf)
+        FfiConverterUInt64.write(value.todayReadingSeconds, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReadingStatistics_lift(_ buf: RustBuffer) throws -> ReadingStatistics {
+    return try FfiConverterTypeReadingStatistics.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReadingStatistics_lower(_ value: ReadingStatistics) -> RustBuffer {
+    return FfiConverterTypeReadingStatistics.lower(value)
 }
 
 
@@ -1636,6 +1867,106 @@ public func FfiConverterTypeCoreError_lift(_ buf: RustBuffer) throws -> CoreErro
     return FfiConverterTypeCoreError.lower(value)
 }
 
+
+/**
+ * Layout mode chosen for a book's reading surface.
+ */
+
+public enum ReaderLayoutMode: Equatable, Hashable {
+    
+    case continuous
+    case paginated
+    case twoPage
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ReaderLayoutMode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReaderLayoutMode: FfiConverterRustBuffer {
+    typealias SwiftType = ReaderLayoutMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReaderLayoutMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .continuous
+        
+        case 2: return .paginated
+        
+        case 3: return .twoPage
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ReaderLayoutMode, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .continuous:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .paginated:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .twoPage:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReaderLayoutMode_lift(_ buf: RustBuffer) throws -> ReaderLayoutMode {
+    return try FfiConverterTypeReaderLayoutMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReaderLayoutMode_lower(_ value: ReaderLayoutMode) -> RustBuffer {
+    return FfiConverterTypeReaderLayoutMode.lower(value)
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = UInt32?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt32.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt32.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -1655,6 +1986,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeBookPreferences: FfiConverterRustBuffer {
+    typealias SwiftType = BookPreferences?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeBookPreferences.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeBookPreferences.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -1829,6 +2184,31 @@ fileprivate struct FfiConverterSequenceTypeReaderBookmark: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeReaderBookmark.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeReadingHistoryEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [ReadingHistoryEntry]
+
+    public static func write(_ value: [ReadingHistoryEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeReadingHistoryEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ReadingHistoryEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ReadingHistoryEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeReadingHistoryEntry.read(from: &buf))
         }
         return seq
     }
@@ -2105,6 +2485,17 @@ public func deleteReaderBookmark(bookmarkId: String)throws   {try rustCallWithEr
 }
 }
 /**
+ * Fetch per-book reading preferences, if customized for this book.
+ */
+public func getBookPreferences(bookId: String)throws  -> BookPreferences?  {
+    return try  FfiConverterOptionTypeBookPreferences.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_get_book_preferences(
+        FfiConverterString.lower(bookId),uniffiCallStatus
+    )
+})
+}
+/**
  * Return the last saved reading position for a book, if any.
  */
 public func getReadingPosition(bookId: String)throws  -> ReadingPosition?  {
@@ -2116,6 +2507,16 @@ public func getReadingPosition(bookId: String)throws  -> ReadingPosition?  {
 })
 }
 /**
+ * Compute aggregate reading time, completed books, and streak statistics.
+ */
+public func getReadingStatistics()throws  -> ReadingStatistics  {
+    return try  FfiConverterTypeReadingStatistics_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_get_reading_statistics(uniffiCallStatus
+    )
+})
+}
+/**
  * List all bookmarks saved for a book, newest first.
  */
 public func listReaderBookmarks(bookId: String)throws  -> [ReaderBookmark]  {
@@ -2123,6 +2524,41 @@ public func listReaderBookmarks(bookId: String)throws  -> [ReaderBookmark]  {
         uniffiCallStatus in
     uniffi_moonreader_core_fn_func_list_reader_bookmarks(
         FfiConverterString.lower(bookId),uniffiCallStatus
+    )
+})
+}
+/**
+ * List recently read books ordered by most recent reading activity.
+ */
+public func listRecentReadingHistory(limit: UInt32)throws  -> [ReadingHistoryEntry]  {
+    return try  FfiConverterSequenceTypeReadingHistoryEntry.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_list_recent_reading_history(
+        FfiConverterUInt32.lower(limit),uniffiCallStatus
+    )
+})
+}
+/**
+ * Record a completed or active reading session interval for history and statistics.
+ */
+public func recordReadingSession(bookId: String, startedAt: Int64, endedAt: Int64, progressFraction: Double)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_record_reading_session(
+        FfiConverterString.lower(bookId),
+        FfiConverterInt64.lower(startedAt),
+        FfiConverterInt64.lower(endedAt),
+        FfiConverterDouble.lower(progressFraction),uniffiCallStatus
+    )
+}
+}
+/**
+ * Save per-book typography, theme, and layout preferences.
+ */
+public func saveBookPreferences(prefs: BookPreferences)throws  -> BookPreferences  {
+    return try  FfiConverterTypeBookPreferences_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_save_book_preferences(
+        FfiConverterTypeBookPreferences_lower(prefs),uniffiCallStatus
     )
 })
 }
@@ -2237,10 +2673,25 @@ private let initializationResult: InitializationResult = {
     if (uniffi_moonreader_core_checksum_func_delete_reader_bookmark() != 29913) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_moonreader_core_checksum_func_get_book_preferences() != 21662) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_moonreader_core_checksum_func_get_reading_position() != 13230) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_moonreader_core_checksum_func_get_reading_statistics() != 51663) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_moonreader_core_checksum_func_list_reader_bookmarks() != 37061) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_list_recent_reading_history() != 39510) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_record_reading_session() != 36691) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_save_book_preferences() != 6346) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moonreader_core_checksum_func_save_reading_position() != 53837) {

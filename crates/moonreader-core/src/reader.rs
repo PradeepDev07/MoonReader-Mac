@@ -1,7 +1,9 @@
 //! EPUB reading positions, bookmarks, and full-text search backed by SQLite FTS5.
 use crate::CoreError;
 use crate::archive::{ArchiveLimits, inspect_zip_file, read_bounded_entry};
-use crate::library::{inspect_epub, open_default_database, unix_timestamp};
+use crate::library::{
+    BookRecord, inspect_epub, open_default_database, record_from_row, unix_timestamp,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::fs::File;
@@ -654,6 +656,366 @@ pub fn delete_reader_bookmark(bookmark_id: String) -> Result<(), CoreError> {
     delete_reader_bookmark_in(&connection, &bookmark_id)
 }
 
+/// Layout mode chosen for a book's reading surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ReaderLayoutMode {
+    Continuous,
+    Paginated,
+    TwoPage,
+}
+
+impl ReaderLayoutMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Continuous => "continuous",
+            Self::Paginated => "paginated",
+            Self::TwoPage => "two_page",
+        }
+    }
+
+    fn from_str(value: &str) -> Self {
+        match value {
+            "paginated" => Self::Paginated,
+            "two_page" => Self::TwoPage,
+            _ => Self::Continuous,
+        }
+    }
+}
+
+/// Per-book typography, theme, and layout preferences.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct BookPreferences {
+    pub book_id: String,
+    pub theme: String,
+    pub font_family: String,
+    pub font_scale: u32,
+    pub line_spacing: f64,
+    pub page_width: String,
+    pub layout_mode: ReaderLayoutMode,
+    pub updated_at: i64,
+}
+
+/// Summary row for a recently read book, combining catalog metadata, sessions, and position.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ReadingHistoryEntry {
+    pub book: BookRecord,
+    pub last_read_at: i64,
+    pub total_seconds: u64,
+    pub session_count: u64,
+    pub progress_fraction: f64,
+    pub chapter_href: Option<String>,
+    pub spine_index: Option<u32>,
+}
+
+/// Aggregate reading statistics across the local library.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReadingStatistics {
+    pub total_reading_seconds: u64,
+    pub total_sessions: u64,
+    pub books_started: u64,
+    pub books_completed: u64,
+    pub active_days_streak: u64,
+    pub today_reading_seconds: u64,
+}
+
+pub(crate) fn save_book_preferences_in(
+    connection: &Connection,
+    prefs: &BookPreferences,
+) -> Result<BookPreferences, CoreError> {
+    let font_scale = prefs.font_scale.clamp(80, 200);
+    let line_spacing = if prefs.line_spacing.is_finite() {
+        prefs.line_spacing.clamp(1.2, 2.2)
+    } else {
+        1.65
+    };
+    let theme = if prefs.theme.trim().is_empty() {
+        "Light".to_owned()
+    } else {
+        prefs.theme.trim().to_owned()
+    };
+    let font_family = if prefs.font_family.trim().is_empty() {
+        "Publisher".to_owned()
+    } else {
+        prefs.font_family.trim().to_owned()
+    };
+    let page_width = if prefs.page_width.trim().is_empty() {
+        "Standard".to_owned()
+    } else {
+        prefs.page_width.trim().to_owned()
+    };
+    let updated_at = unix_timestamp();
+
+    let changed = connection
+        .execute(
+            "INSERT INTO book_preferences(book_id, theme, font_family, font_scale, line_spacing, page_width, layout_mode, updated_at)
+             SELECT id, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM books WHERE id = ?1
+             ON CONFLICT(book_id) DO UPDATE SET
+                 theme = excluded.theme,
+                 font_family = excluded.font_family,
+                 font_scale = excluded.font_scale,
+                 line_spacing = excluded.line_spacing,
+                 page_width = excluded.page_width,
+                 layout_mode = excluded.layout_mode,
+                 updated_at = excluded.updated_at",
+            params![
+                prefs.book_id,
+                theme,
+                font_family,
+                i64::from(font_scale),
+                line_spacing,
+                page_width,
+                prefs.layout_mode.as_str(),
+                updated_at
+            ],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    if changed == 0 {
+        return Err(CoreError::InvalidInput("book was not found".to_owned()));
+    }
+
+    Ok(BookPreferences {
+        book_id: prefs.book_id.clone(),
+        theme,
+        font_family,
+        font_scale,
+        line_spacing,
+        page_width,
+        layout_mode: prefs.layout_mode,
+        updated_at,
+    })
+}
+
+pub(crate) fn get_book_preferences_in(
+    connection: &Connection,
+    book_id: &str,
+) -> Result<Option<BookPreferences>, CoreError> {
+    connection
+        .query_row(
+            "SELECT book_id, theme, font_family, font_scale, line_spacing, page_width, layout_mode, updated_at
+             FROM book_preferences WHERE book_id = ?1",
+            [book_id],
+            |row| {
+                let layout_str: String = row.get(6)?;
+                Ok(BookPreferences {
+                    book_id: row.get(0)?,
+                    theme: row.get(1)?,
+                    font_family: row.get(2)?,
+                    font_scale: row.get::<_, i64>(3)?.clamp(80, 200) as u32,
+                    line_spacing: row.get(4)?,
+                    page_width: row.get(5)?,
+                    layout_mode: ReaderLayoutMode::from_str(&layout_str),
+                    updated_at: row.get(7)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|error| CoreError::Storage(error.to_string()))
+}
+
+pub(crate) fn record_reading_session_in(
+    connection: &Connection,
+    book_id: &str,
+    started_at: i64,
+    ended_at: i64,
+    progress_fraction: f64,
+) -> Result<(), CoreError> {
+    let clamped_start = started_at.max(0);
+    let clamped_end = ended_at.max(clamped_start);
+    let duration = (clamped_end - clamped_start).min(86_400);
+    let progress = clamp_fraction(progress_fraction);
+    let id = Uuid::new_v4().to_string();
+
+    let changed = connection
+        .execute(
+            "INSERT INTO reading_sessions(id, book_id, started_at, ended_at, duration_seconds, progress_fraction)
+             SELECT ?1, id, ?3, ?4, ?5, ?6 FROM books WHERE id = ?2",
+            params![id, book_id, clamped_start, clamped_end, duration, progress],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    if changed == 0 {
+        return Err(CoreError::InvalidInput("book was not found".to_owned()));
+    }
+    Ok(())
+}
+
+pub(crate) fn list_recent_reading_history_in(
+    connection: &Connection,
+    limit: u32,
+) -> Result<Vec<ReadingHistoryEntry>, CoreError> {
+    let clamped_limit = i64::from(limit.clamp(1, 200));
+    let mut statement = connection
+        .prepare(
+            "SELECT b.id, b.title, b.format, b.file_path, b.file_size, b.content_hash, b.imported_at,
+                    b.author, b.publisher, b.description, b.cover_path,
+                    MAX(COALESCE(rs.ended_at, 0), COALESCE(rp.updated_at, 0)) AS last_read_at,
+                    COALESCE((SELECT SUM(duration_seconds) FROM reading_sessions s2 WHERE s2.book_id = b.id), 0) AS total_seconds,
+                    COALESCE((SELECT COUNT(*) FROM reading_sessions s3 WHERE s3.book_id = b.id), 0) AS session_count,
+                    COALESCE(
+                        (SELECT progress_fraction FROM reading_sessions s4 WHERE s4.book_id = b.id ORDER BY ended_at DESC LIMIT 1),
+                        rp.scroll_fraction,
+                        0.0
+                    ) AS progress_fraction,
+                    rp.chapter_href,
+                    rp.spine_index
+             FROM books b
+             LEFT JOIN reading_positions rp ON rp.book_id = b.id
+             LEFT JOIN reading_sessions rs ON rs.book_id = b.id
+             WHERE rp.book_id IS NOT NULL OR rs.book_id IS NOT NULL
+             GROUP BY b.id
+             ORDER BY last_read_at DESC
+             LIMIT ?1",
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+
+    let rows = statement
+        .query_map([clamped_limit], |row| {
+            let book = record_from_row(row)?;
+            let spine_opt: Option<i64> = row.get(16)?;
+            Ok(ReadingHistoryEntry {
+                book,
+                last_read_at: row.get(11)?,
+                total_seconds: row.get::<_, i64>(12)?.max(0) as u64,
+                session_count: row.get::<_, i64>(13)?.max(0) as u64,
+                progress_fraction: clamp_fraction(row.get(14)?),
+                chapter_href: row.get(15)?,
+                spine_index: spine_opt.map(|v| v.max(0) as u32),
+            })
+        })
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| CoreError::Storage(error.to_string()))
+}
+
+pub(crate) fn get_reading_statistics_at(
+    connection: &Connection,
+    now_unix: i64,
+) -> Result<ReadingStatistics, CoreError> {
+    let (total_reading_seconds, total_sessions): (i64, i64) = connection
+        .query_row(
+            "SELECT COALESCE(SUM(duration_seconds), 0), COUNT(*) FROM reading_sessions",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+
+    let books_started: i64 = connection
+        .query_row(
+            "SELECT COUNT(DISTINCT book_id) FROM (
+                SELECT book_id FROM reading_positions
+                UNION
+                SELECT book_id FROM reading_sessions
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+
+    let books_completed: i64 = connection
+        .query_row(
+            "SELECT COUNT(DISTINCT book_id) FROM reading_sessions WHERE progress_fraction >= 0.98",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+
+    let today_day = now_unix.div_euclid(86_400);
+    let today_start = today_day * 86_400;
+    let today_reading_seconds: i64 = connection
+        .query_row(
+            "SELECT COALESCE(SUM(duration_seconds), 0)
+             FROM reading_sessions
+             WHERE ended_at >= ?1 AND ended_at < ?2",
+            params![today_start, today_start + 86_400],
+            |row| row.get(0),
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+
+    let mut day_stmt = connection
+        .prepare(
+            "SELECT DISTINCT (ended_at / 86400) AS day_index
+             FROM reading_sessions
+             WHERE ended_at > 0
+             ORDER BY day_index DESC",
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    let active_days: Vec<i64> = day_stmt
+        .query_map([], |row| row.get(0))
+        .map_err(|error| CoreError::Storage(error.to_string()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+
+    let mut streak = 0u64;
+    if let Some(&most_recent) = active_days.first()
+        && today_day - most_recent <= 1
+    {
+        let mut expected = most_recent;
+        for day in active_days {
+            if day == expected {
+                streak += 1;
+                expected -= 1;
+            } else if day < expected {
+                break;
+            }
+        }
+    }
+
+    Ok(ReadingStatistics {
+        total_reading_seconds: total_reading_seconds.max(0) as u64,
+        total_sessions: total_sessions.max(0) as u64,
+        books_started: books_started.max(0) as u64,
+        books_completed: books_completed.max(0) as u64,
+        active_days_streak: streak,
+        today_reading_seconds: today_reading_seconds.max(0) as u64,
+    })
+}
+
+/// Save per-book typography, theme, and layout preferences.
+#[uniffi::export]
+pub fn save_book_preferences(prefs: BookPreferences) -> Result<BookPreferences, CoreError> {
+    let connection = open_default_database()?;
+    save_book_preferences_in(&connection, &prefs)
+}
+
+/// Fetch per-book reading preferences, if customized for this book.
+#[uniffi::export]
+pub fn get_book_preferences(book_id: String) -> Result<Option<BookPreferences>, CoreError> {
+    let connection = open_default_database()?;
+    get_book_preferences_in(&connection, &book_id)
+}
+
+/// Record a completed or active reading session interval for history and statistics.
+#[uniffi::export]
+pub fn record_reading_session(
+    book_id: String,
+    started_at: i64,
+    ended_at: i64,
+    progress_fraction: f64,
+) -> Result<(), CoreError> {
+    let connection = open_default_database()?;
+    record_reading_session_in(
+        &connection,
+        &book_id,
+        started_at,
+        ended_at,
+        progress_fraction,
+    )
+}
+
+/// List recently read books ordered by most recent reading activity.
+#[uniffi::export]
+pub fn list_recent_reading_history(limit: u32) -> Result<Vec<ReadingHistoryEntry>, CoreError> {
+    let connection = open_default_database()?;
+    list_recent_reading_history_in(&connection, limit)
+}
+
+/// Compute aggregate reading time, completed books, and streak statistics.
+#[uniffi::export]
+pub fn get_reading_statistics() -> Result<ReadingStatistics, CoreError> {
+    let connection = open_default_database()?;
+    get_reading_statistics_at(&connection, unix_timestamp())
+}
+
 /// Search across all spine chapters of an EPUB using SQLite FTS5 indexing.
 #[uniffi::export]
 pub fn search_epub_text(
@@ -668,8 +1030,10 @@ pub fn search_epub_text(
 #[cfg(test)]
 mod tests {
     use super::{
-        add_reader_bookmark_in, delete_reader_bookmark_in, extract_plain_text,
-        get_reading_position_in, list_reader_bookmarks_in, save_reading_position_in,
+        BookPreferences, ReaderLayoutMode, add_reader_bookmark_in, delete_reader_bookmark_in,
+        extract_plain_text, get_book_preferences_in, get_reading_position_in,
+        get_reading_statistics_at, list_reader_bookmarks_in, list_recent_reading_history_in,
+        record_reading_session_in, save_book_preferences_in, save_reading_position_in,
         search_epub_in,
     };
     use crate::library::open_database;
@@ -802,5 +1166,72 @@ mod tests {
         drop(connection);
         let _ = std::fs::remove_file(db_path);
         let _ = std::fs::remove_file(epub_path);
+    }
+
+    #[test]
+    fn stores_per_book_preferences_reading_history_and_statistics() {
+        let db_path = std::env::temp_dir().join(format!(
+            "moonreader-prefs-stats-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let connection = open_database(&db_path).unwrap();
+        seed_book(&connection, "book-a", "/tmp/a.epub");
+        connection
+            .execute(
+                "INSERT INTO books(id, title, format, file_path, file_size, content_hash, imported_at)
+                 VALUES ('book-b', 'Second Book', 'epub', '/tmp/b.epub', 200, 'hash-2', 200)",
+                [],
+            )
+            .unwrap();
+
+        let saved = save_book_preferences_in(
+            &connection,
+            &BookPreferences {
+                book_id: "book-a".to_owned(),
+                theme: "Sepia".to_owned(),
+                font_family: "Serif".to_owned(),
+                font_scale: 999,
+                line_spacing: 5.0,
+                page_width: "Narrow".to_owned(),
+                layout_mode: ReaderLayoutMode::TwoPage,
+                updated_at: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.font_scale, 200);
+        assert!((saved.line_spacing - 2.2).abs() < 1e-6);
+        assert_eq!(saved.layout_mode, ReaderLayoutMode::TwoPage);
+
+        let loaded = get_book_preferences_in(&connection, "book-a")
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.theme, "Sepia");
+        assert_eq!(loaded.layout_mode, ReaderLayoutMode::TwoPage);
+
+        // Day 10, Day 11, Day 12 consecutive streak
+        let day10 = 10 * 86_400 + 3600;
+        let day11 = 11 * 86_400 + 3600;
+        let day12 = 12 * 86_400 + 3600;
+        record_reading_session_in(&connection, "book-a", day10, day10 + 300, 0.25).unwrap();
+        record_reading_session_in(&connection, "book-a", day11, day11 + 600, 0.60).unwrap();
+        record_reading_session_in(&connection, "book-b", day12, day12 + 450, 0.99).unwrap();
+
+        let history = list_recent_reading_history_in(&connection, 10).unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].book.id, "book-b");
+        assert_eq!(history[1].book.id, "book-a");
+        assert_eq!(history[1].total_seconds, 900);
+        assert_eq!(history[1].session_count, 2);
+
+        let stats = get_reading_statistics_at(&connection, day12 + 1000).unwrap();
+        assert_eq!(stats.total_reading_seconds, 1350);
+        assert_eq!(stats.total_sessions, 3);
+        assert_eq!(stats.books_started, 2);
+        assert_eq!(stats.books_completed, 1);
+        assert_eq!(stats.active_days_streak, 3);
+        assert_eq!(stats.today_reading_seconds, 450);
+
+        drop(connection);
+        let _ = std::fs::remove_file(db_path);
     }
 }

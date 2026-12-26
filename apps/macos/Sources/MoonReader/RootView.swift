@@ -28,6 +28,8 @@ struct RootView: View {
     @State private var importCancellation: ImportCancellation?
     @State private var selectedBookForReading: BookRecord?
     @State private var isReaderPresented = false
+    @State private var readingHistory: [ReadingHistoryEntry] = []
+    @State private var readingStats: ReadingStatistics?
 
     var body: some View {
         NavigationSplitView {
@@ -41,7 +43,7 @@ struct RootView: View {
             case .library:
                 libraryContent
             case .recent:
-                EmptyStateView(title: "No recent books", systemImage: "clock")
+                recentReadingContent
             case .collections:
                 collectionsContent
             case .settings:
@@ -68,7 +70,7 @@ struct RootView: View {
         .sheet(isPresented: $isTagSheetPresented) {
             tagManagementSheet
         }
-        .sheet(isPresented: $isReaderPresented) {
+        .sheet(isPresented: $isReaderPresented, onDismiss: refreshLibrary) {
             if let book = selectedBookForReading {
                 NavigationStack {
                     EPUBReaderScreen(book: book)
@@ -136,6 +138,13 @@ struct RootView: View {
                             Spacer()
                         }
                         .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            if case .epub = book.format {
+                                selectedBookForReading = book
+                                isReaderPresented = true
+                            }
+                        }
                         .contextMenu {
                             if case .epub = book.format {
                                 Button("Read") {
@@ -167,6 +176,81 @@ struct RootView: View {
             }
             .navigationTitle("Library (\(books.count))")
         }
+    }
+
+    @ViewBuilder
+    private var recentReadingContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let stats = readingStats {
+                HStack(spacing: 12) {
+                    StatCardView(
+                        title: "Total Reading",
+                        value: MoonReaderFormatters.readingDuration(seconds: stats.totalReadingSeconds),
+                        symbol: "clock"
+                    )
+                    StatCardView(
+                        title: "Today",
+                        value: MoonReaderFormatters.readingDuration(seconds: stats.todayReadingSeconds),
+                        symbol: "sun.max"
+                    )
+                    StatCardView(
+                        title: "Streak",
+                        value: "\(stats.activeDaysStreak)d",
+                        symbol: "flame"
+                    )
+                    StatCardView(
+                        title: "Books Started",
+                        value: "\(stats.booksStarted)",
+                        symbol: "book.closed"
+                    )
+                }
+                .padding(.horizontal)
+                .padding(.top)
+            }
+
+            if readingHistory.isEmpty {
+                EmptyStateView(
+                    title: "No recent books",
+                    systemImage: "clock",
+                    message: "Open a book from your library to track reading progress and history."
+                )
+            } else {
+                List(readingHistory, id: \.book.id) { entry in
+                    HStack(spacing: 12) {
+                        BookCoverView(
+                            path: entry.book.coverPath,
+                            fallbackSymbol: symbol(for: entry.book.format)
+                        )
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(entry.book.title)
+                                .font(.headline)
+                            HStack(spacing: 8) {
+                                ProgressView(value: entry.progressFraction)
+                                    .frame(width: 110)
+                                Text("\(Int((entry.progressFraction * 100).rounded()))%")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                Text("· \(MoonReaderFormatters.readingDuration(seconds: entry.totalSeconds))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        if case .epub = entry.book.format {
+                            Button("Continue") {
+                                selectedBookForReading = entry.book
+                                isReaderPresented = true
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listStyle(.inset)
+            }
+        }
+        .navigationTitle("Recently Read")
     }
 
     private var displayedBooks: [BookRecord] {
@@ -507,6 +591,8 @@ struct RootView: View {
             books = try listBooks()
             collections = try listCollections()
             tags = try listTags()
+            readingHistory = (try? listRecentReadingHistory(limit: 50)) ?? []
+            readingStats = try? getReadingStatistics()
             restoreSecurityScopedAccess(for: books)
         } catch {
             errorMessage = String(describing: error)
@@ -581,6 +667,42 @@ private extension BookFormat {
         case .markdown: "Markdown"
         case .html: "HTML"
         }
+    }
+}
+
+private struct StatCardView: View {
+    let title: String
+    let value: String
+    let symbol: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: symbol)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.title3.weight(.semibold))
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(.quaternary.opacity(0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+enum MoonReaderFormatters {
+    static func readingDuration(seconds: UInt64) -> String {
+        if seconds < 60 {
+            return "\(seconds)s"
+        }
+        let minutes = seconds / 60
+        if minutes < 60 {
+            return "\(minutes)m"
+        }
+        let hours = minutes / 60
+        let remainingMinutes = minutes % 60
+        return remainingMinutes == 0 ? "\(hours)h" : "\(hours)h \(remainingMinutes)m"
     }
 }
 

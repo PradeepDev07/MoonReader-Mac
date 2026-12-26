@@ -23,20 +23,20 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] Background batch import with per-file progress, cancellation between files and large-file status
 
 ## 0.3 EPUB
-- [~] Safe ZIP/archive inspection (bounded entry count, entry/total size caps, compression ratio checks, traversal/symlink rejection, markup/CSS sanitization; Rust tests passed, CI pending)
+- [x] Safe ZIP/archive inspection (bounded entry count, entry/total size caps, compression ratio checks, traversal/symlink rejection, markup/CSS sanitization; Rust and Swift CI passed)
 - [x] EPUB package manifest, spine and navigation parsing (EPUB3 nav and EPUB2 NCX fallback; Rust and Swift CI passed)
 - [x] EPUB navigation table of contents and spine reading order (unsafe navigation paths are ignored)
 - [x] Controlled WKWebView resource scheme (custom scheme handler, 32 MiB resource cap, path checks, allow-listed MIME types, scripts and external navigation blocked; Rust and Swift CI passed)
 - [x] Typography, themes and layout controls (Light/Sepia/Dark/High Contrast themes, font families, font scale, line spacing, page width; Rust and Swift CI passed)
-- [~] Bookmarks and stable reading locations (SQLite v5 reading positions + bookmarks, structural DOM anchor + quote + scroll fallback; Rust tests and Swift build passed, CI pending)
-- [~] Full-text search (SQLite FTS5 indexing + chapter snippet search and match jump; Rust tests and Swift build passed, CI pending)
+- [x] Bookmarks and stable reading locations (SQLite v5 reading positions + bookmarks, structural DOM anchor + quote + scroll fallback; Rust and Swift CI passed)
+- [x] Full-text search (SQLite FTS5 indexing + chapter snippet search and match jump; Rust and Swift CI passed)
 
 ## 0.4 Reading experience
-- [ ] Continuous and paginated modes
-- [ ] Two-page layout
-- [ ] Keyboard and trackpad controls
-- [ ] Per-book preferences
-- [ ] Reading history and statistics
+- [~] Continuous and paginated modes (continuous scroll and CSS multi-column paginated WebKit modes; Rust and Swift build passed, CI pending)
+- [~] Two-page layout (two-column spread mode with spread-aware page stepping; Swift build passed, CI pending)
+- [~] Keyboard and trackpad controls (arrow/Space/PageUp/PageDown/Cmd+B/Cmd+F/Cmd+±/Esc shortcuts and AppKit scroll-wheel horizontal swipe paging; Swift build passed, CI pending)
+- [~] Per-book preferences (SQLite v6 book_preferences persistence and restore; Rust tests and Swift build passed, CI pending)
+- [~] Reading history and statistics (SQLite v6 reading_sessions, Recently Read list, progress tracking, daily streak and reading time stats; Rust tests and Swift build passed, CI pending)
 
 ## 0.5 PDF
 - [ ] PDFKit viewer
