@@ -10,7 +10,7 @@ struct EPUBReaderScreen: View {
 
     var body: some View {
         Group {
-            if let contents, let selectedHref {
+            if let contents, let chapterHref = selectedHref {
                 HStack(spacing: 0) {
                     if !contents.navigation.isEmpty {
                         List(contents.navigation, id: \.href) { item in
@@ -25,7 +25,7 @@ struct EPUBReaderScreen: View {
                         }
                         .frame(minWidth: 190, idealWidth: 230, maxWidth: 280)
                     }
-                    EPUBWebView(filePath: book.filePath, resourcePath: selectedHref)
+                    EPUBWebView(filePath: book.filePath, resourcePath: chapterHref)
                 }
             } else if let errorMessage {
                 VStack(spacing: 12) {
