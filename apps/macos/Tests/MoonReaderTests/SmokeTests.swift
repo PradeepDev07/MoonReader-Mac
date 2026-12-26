@@ -1,4 +1,5 @@
 import MoonReaderCore
+import PDFKit
 import XCTest
 @testable import MoonReader
 
@@ -66,5 +67,20 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(MoonReaderFormatters.readingDuration(seconds: 180), "3m")
         XCTAssertEqual(MoonReaderFormatters.readingDuration(seconds: 3600), "1h")
         XCTAssertEqual(MoonReaderFormatters.readingDuration(seconds: 5400), "1h 30m")
+    }
+
+    func testPDFDisplayLayoutAndInkBoundingRect() {
+        XCTAssertEqual(PDFReaderDisplayLayout.singleContinuous.pdfDisplayMode, .singlePageContinuous)
+        XCTAssertEqual(PDFReaderDisplayLayout.twoUp.pdfDisplayMode, .twoUp)
+
+        let rect = PDFGeometryHelpers.boundingRect(for: [
+            PdfPoint(x: 10, y: 20),
+            PdfPoint(x: 40, y: 55),
+        ])
+        XCTAssertNotNil(rect)
+        XCTAssertEqual(rect?.x ?? 0, 8, accuracy: 0.001)
+        XCTAssertEqual(rect?.y ?? 0, 18, accuracy: 0.001)
+        XCTAssertEqual(rect?.width ?? 0, 34, accuracy: 0.001)
+        XCTAssertEqual(rect?.height ?? 0, 39, accuracy: 0.001)
     }
 }

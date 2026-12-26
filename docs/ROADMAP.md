@@ -32,18 +32,18 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] Full-text search (SQLite FTS5 indexing + chapter snippet search and match jump; Rust and Swift CI passed)
 
 ## 0.4 Reading experience
-- [~] Continuous and paginated modes (continuous scroll and CSS multi-column paginated WebKit modes; Rust and Swift build passed, CI pending)
-- [~] Two-page layout (two-column spread mode with spread-aware page stepping; Swift build passed, CI pending)
-- [~] Keyboard and trackpad controls (arrow/Space/PageUp/PageDown/Cmd+B/Cmd+F/Cmd+±/Esc shortcuts and AppKit scroll-wheel horizontal swipe paging; Swift build passed, CI pending)
-- [~] Per-book preferences (SQLite v6 book_preferences persistence and restore; Rust tests and Swift build passed, CI pending)
-- [~] Reading history and statistics (SQLite v6 reading_sessions, Recently Read list, progress tracking, daily streak and reading time stats; Rust tests and Swift build passed, CI pending)
+- [x] Continuous and paginated modes (continuous scroll and CSS multi-column paginated WebKit modes; Rust and Swift CI passed)
+- [x] Two-page layout (two-column spread mode with spread-aware page stepping; Rust and Swift CI passed)
+- [x] Keyboard and trackpad controls (arrow/Space/PageUp/PageDown/Cmd+B/Cmd+F/Cmd+±/Esc shortcuts and AppKit scroll-wheel horizontal swipe paging; Rust and Swift CI passed)
+- [x] Per-book preferences (SQLite v6 book_preferences persistence and restore; Rust and Swift CI passed)
+- [x] Reading history and statistics (SQLite v6 reading_sessions, Recently Read list, progress tracking, daily streak and reading time stats; Rust and Swift CI passed)
 
 ## 0.5 PDF
-- [ ] PDFKit viewer
-- [ ] Search and selection
-- [ ] Highlights, notes and underlines
-- [ ] Handwriting/markup
-- [ ] Annotation persistence and export tests
+- [~] PDFKit viewer (PDFView, thumbnail sidebar, outline tree, zoom and continuous/single/two-up modes; Swift build passed, CI pending)
+- [~] Search and selection (PDFDocument search with selection highlights and page navigation; Swift build passed, CI pending)
+- [~] Highlights, notes and underlines (selection highlights, underlines, page/selection notes stored in SQLite v7; Rust tests and Swift build passed, CI pending)
+- [~] Handwriting/markup (AppKit ink overlay capturing strokes into PDFAnnotation ink and SQLite; Rust tests and Swift build passed, CI pending)
+- [~] Annotation persistence and export tests (Markdown and JSON export/import round-trip tests in Rust + annotated PDF copy save; Rust tests passed, CI pending)
 
 ## 0.6 Additional formats
 - [ ] TXT, HTML and Markdown rendering

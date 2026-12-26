@@ -319,6 +319,40 @@ pub(crate) fn open_database(path: &Path) -> Result<Connection, CoreError> {
             .map_err(|error| CoreError::Storage(error.to_string()))?;
     }
 
+    // Migration 7: PDF annotations (highlights, underlines, notes, and ink strokes).
+    if version < 7 {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS pdf_annotations (
+                     id TEXT PRIMARY KEY NOT NULL,
+                     book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                     page_index INTEGER NOT NULL,
+                     kind TEXT NOT NULL,
+                     bounds_json TEXT NOT NULL,
+                     color_hex TEXT NOT NULL,
+                     contents TEXT NOT NULL DEFAULT '',
+                     ink_strokes_json TEXT NOT NULL DEFAULT '[]',
+                     created_at INTEGER NOT NULL,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE INDEX IF NOT EXISTS idx_pdf_annotations_book_page
+                     ON pdf_annotations(book_id, page_index, created_at);",
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (7, ?1)",
+                [unix_timestamp()],
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+    }
+
     Ok(connection)
 }
 
@@ -1530,7 +1564,7 @@ mod tests {
                 row.get(0)
             })
             .expect("migration version should be queryable");
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }
@@ -1590,7 +1624,7 @@ mod tests {
 
         assert_eq!(title, "Existing Book");
         assert_eq!(bookmark, "bookmark");
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }

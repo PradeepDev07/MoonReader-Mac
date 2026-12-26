@@ -10,6 +10,7 @@ pub mod archive;
 pub mod epub;
 pub mod error;
 pub mod library;
+pub mod pdf_annotations;
 pub mod reader;
 
 pub use app_info::AppInfo;
@@ -22,6 +23,12 @@ pub use library::{
     get_bookmark, inspect_epub, list_books_in_collection, list_collections, list_tags,
     list_tags_for_book, remove_book_from_collection, remove_tag_from_book, store_bookmark,
     update_book_metadata,
+};
+pub use pdf_annotations::{
+    NewPdfAnnotation, PdfAnnotationExportFormat, PdfAnnotationKind, PdfAnnotationRecord,
+    PdfInkStroke, PdfPoint, PdfRect, delete_pdf_annotation, export_pdf_annotations,
+    import_pdf_annotations_json, list_pdf_annotations, save_pdf_annotation,
+    update_pdf_annotation_note,
 };
 pub use reader::{
     BookPreferences, EpubSearchMatch, ReaderBookmark, ReaderLayoutMode, ReadingHistoryEntry,

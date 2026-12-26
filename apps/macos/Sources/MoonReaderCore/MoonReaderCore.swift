@@ -1300,6 +1300,332 @@ public func FfiConverterTypeEpubSpineItem_lift(_ buf: RustBuffer) throws -> Epub
 }
 
 
+public struct NewPdfAnnotation: Equatable, Hashable {
+    public var bookId: String
+    public var pageIndex: UInt32
+    public var kind: PdfAnnotationKind
+    public var rects: [PdfRect]
+    public var colorHex: String
+    public var contents: String
+    public var inkStrokes: [PdfInkStroke]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(bookId: String, pageIndex: UInt32, kind: PdfAnnotationKind, rects: [PdfRect], colorHex: String, contents: String, inkStrokes: [PdfInkStroke]) {
+        self.bookId = bookId
+        self.pageIndex = pageIndex
+        self.kind = kind
+        self.rects = rects
+        self.colorHex = colorHex
+        self.contents = contents
+        self.inkStrokes = inkStrokes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NewPdfAnnotation: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNewPdfAnnotation: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NewPdfAnnotation {
+        return
+            try NewPdfAnnotation(
+                bookId: FfiConverterString.read(from: &buf), 
+                pageIndex: FfiConverterUInt32.read(from: &buf), 
+                kind: FfiConverterTypePdfAnnotationKind.read(from: &buf), 
+                rects: FfiConverterSequenceTypePdfRect.read(from: &buf), 
+                colorHex: FfiConverterString.read(from: &buf), 
+                contents: FfiConverterString.read(from: &buf), 
+                inkStrokes: FfiConverterSequenceTypePdfInkStroke.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NewPdfAnnotation, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.bookId, into: &buf)
+        FfiConverterUInt32.write(value.pageIndex, into: &buf)
+        FfiConverterTypePdfAnnotationKind.write(value.kind, into: &buf)
+        FfiConverterSequenceTypePdfRect.write(value.rects, into: &buf)
+        FfiConverterString.write(value.colorHex, into: &buf)
+        FfiConverterString.write(value.contents, into: &buf)
+        FfiConverterSequenceTypePdfInkStroke.write(value.inkStrokes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewPdfAnnotation_lift(_ buf: RustBuffer) throws -> NewPdfAnnotation {
+    return try FfiConverterTypeNewPdfAnnotation.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNewPdfAnnotation_lower(_ value: NewPdfAnnotation) -> RustBuffer {
+    return FfiConverterTypeNewPdfAnnotation.lower(value)
+}
+
+
+public struct PdfAnnotationRecord: Equatable, Hashable {
+    public var id: String
+    public var bookId: String
+    public var pageIndex: UInt32
+    public var kind: PdfAnnotationKind
+    public var rects: [PdfRect]
+    public var colorHex: String
+    public var contents: String
+    public var inkStrokes: [PdfInkStroke]
+    public var createdAt: Int64
+    public var updatedAt: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, bookId: String, pageIndex: UInt32, kind: PdfAnnotationKind, rects: [PdfRect], colorHex: String, contents: String, inkStrokes: [PdfInkStroke], createdAt: Int64, updatedAt: Int64) {
+        self.id = id
+        self.bookId = bookId
+        self.pageIndex = pageIndex
+        self.kind = kind
+        self.rects = rects
+        self.colorHex = colorHex
+        self.contents = contents
+        self.inkStrokes = inkStrokes
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PdfAnnotationRecord: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePdfAnnotationRecord: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PdfAnnotationRecord {
+        return
+            try PdfAnnotationRecord(
+                id: FfiConverterString.read(from: &buf), 
+                bookId: FfiConverterString.read(from: &buf), 
+                pageIndex: FfiConverterUInt32.read(from: &buf), 
+                kind: FfiConverterTypePdfAnnotationKind.read(from: &buf), 
+                rects: FfiConverterSequenceTypePdfRect.read(from: &buf), 
+                colorHex: FfiConverterString.read(from: &buf), 
+                contents: FfiConverterString.read(from: &buf), 
+                inkStrokes: FfiConverterSequenceTypePdfInkStroke.read(from: &buf), 
+                createdAt: FfiConverterInt64.read(from: &buf), 
+                updatedAt: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PdfAnnotationRecord, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.bookId, into: &buf)
+        FfiConverterUInt32.write(value.pageIndex, into: &buf)
+        FfiConverterTypePdfAnnotationKind.write(value.kind, into: &buf)
+        FfiConverterSequenceTypePdfRect.write(value.rects, into: &buf)
+        FfiConverterString.write(value.colorHex, into: &buf)
+        FfiConverterString.write(value.contents, into: &buf)
+        FfiConverterSequenceTypePdfInkStroke.write(value.inkStrokes, into: &buf)
+        FfiConverterInt64.write(value.createdAt, into: &buf)
+        FfiConverterInt64.write(value.updatedAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePdfAnnotationRecord_lift(_ buf: RustBuffer) throws -> PdfAnnotationRecord {
+    return try FfiConverterTypePdfAnnotationRecord.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePdfAnnotationRecord_lower(_ value: PdfAnnotationRecord) -> RustBuffer {
+    return FfiConverterTypePdfAnnotationRecord.lower(value)
+}
+
+
+public struct PdfInkStroke: Equatable, Hashable {
+    public var points: [PdfPoint]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(points: [PdfPoint]) {
+        self.points = points
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PdfInkStroke: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePdfInkStroke: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PdfInkStroke {
+        return
+            try PdfInkStroke(
+                points: FfiConverterSequenceTypePdfPoint.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PdfInkStroke, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypePdfPoint.write(value.points, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePdfInkStroke_lift(_ buf: RustBuffer) throws -> PdfInkStroke {
+    return try FfiConverterTypePdfInkStroke.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePdfInkStroke_lower(_ value: PdfInkStroke) -> RustBuffer {
+    return FfiConverterTypePdfInkStroke.lower(value)
+}
+
+
+public struct PdfPoint: Equatable, Hashable {
+    public var x: Double
+    public var y: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PdfPoint: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePdfPoint: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PdfPoint {
+        return
+            try PdfPoint(
+                x: FfiConverterDouble.read(from: &buf), 
+                y: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PdfPoint, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.x, into: &buf)
+        FfiConverterDouble.write(value.y, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePdfPoint_lift(_ buf: RustBuffer) throws -> PdfPoint {
+    return try FfiConverterTypePdfPoint.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePdfPoint_lower(_ value: PdfPoint) -> RustBuffer {
+    return FfiConverterTypePdfPoint.lower(value)
+}
+
+
+public struct PdfRect: Equatable, Hashable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PdfRect: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePdfRect: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PdfRect {
+        return
+            try PdfRect(
+                x: FfiConverterDouble.read(from: &buf), 
+                y: FfiConverterDouble.read(from: &buf), 
+                width: FfiConverterDouble.read(from: &buf), 
+                height: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PdfRect, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.x, into: &buf)
+        FfiConverterDouble.write(value.y, into: &buf)
+        FfiConverterDouble.write(value.width, into: &buf)
+        FfiConverterDouble.write(value.height, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePdfRect_lift(_ buf: RustBuffer) throws -> PdfRect {
+    return try FfiConverterTypePdfRect.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePdfRect_lower(_ value: PdfRect) -> RustBuffer {
+    return FfiConverterTypePdfRect.lower(value)
+}
+
+
 /**
  * User-created bookmark anchored to a chapter, structural path, and context quote.
  */
@@ -1868,6 +2194,152 @@ public func FfiConverterTypeCoreError_lift(_ buf: RustBuffer) throws -> CoreErro
 }
 
 
+
+public enum PdfAnnotationExportFormat: Equatable, Hashable {
+    
+    case markdown
+    case json
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PdfAnnotationExportFormat: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePdfAnnotationExportFormat: FfiConverterRustBuffer {
+    typealias SwiftType = PdfAnnotationExportFormat
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PdfAnnotationExportFormat {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .markdown
+        
+        case 2: return .json
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PdfAnnotationExportFormat, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .markdown:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .json:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePdfAnnotationExportFormat_lift(_ buf: RustBuffer) throws -> PdfAnnotationExportFormat {
+    return try FfiConverterTypePdfAnnotationExportFormat.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePdfAnnotationExportFormat_lower(_ value: PdfAnnotationExportFormat) -> RustBuffer {
+    return FfiConverterTypePdfAnnotationExportFormat.lower(value)
+}
+
+
+
+
+public enum PdfAnnotationKind: Equatable, Hashable {
+    
+    case highlight
+    case underline
+    case note
+    case ink
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PdfAnnotationKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePdfAnnotationKind: FfiConverterRustBuffer {
+    typealias SwiftType = PdfAnnotationKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PdfAnnotationKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .highlight
+        
+        case 2: return .underline
+        
+        case 3: return .note
+        
+        case 4: return .ink
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PdfAnnotationKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .highlight:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .underline:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .note:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .ink:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePdfAnnotationKind_lift(_ buf: RustBuffer) throws -> PdfAnnotationKind {
+    return try FfiConverterTypePdfAnnotationKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePdfAnnotationKind_lower(_ value: PdfAnnotationKind) -> RustBuffer {
+    return FfiConverterTypePdfAnnotationKind.lower(value)
+}
+
+
+
 /**
  * Layout mode chosen for a book's reading surface.
  */
@@ -2167,6 +2639,106 @@ fileprivate struct FfiConverterSequenceTypeEpubSpineItem: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypePdfAnnotationRecord: FfiConverterRustBuffer {
+    typealias SwiftType = [PdfAnnotationRecord]
+
+    public static func write(_ value: [PdfAnnotationRecord], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePdfAnnotationRecord.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PdfAnnotationRecord] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PdfAnnotationRecord]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePdfAnnotationRecord.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePdfInkStroke: FfiConverterRustBuffer {
+    typealias SwiftType = [PdfInkStroke]
+
+    public static func write(_ value: [PdfInkStroke], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePdfInkStroke.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PdfInkStroke] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PdfInkStroke]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePdfInkStroke.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePdfPoint: FfiConverterRustBuffer {
+    typealias SwiftType = [PdfPoint]
+
+    public static func write(_ value: [PdfPoint], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePdfPoint.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PdfPoint] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PdfPoint]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePdfPoint.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypePdfRect: FfiConverterRustBuffer {
+    typealias SwiftType = [PdfRect]
+
+    public static func write(_ value: [PdfRect], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypePdfRect.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [PdfRect] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [PdfRect]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypePdfRect.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeReaderBookmark: FfiConverterRustBuffer {
     typealias SwiftType = [ReaderBookmark]
 
@@ -2457,6 +3029,57 @@ public func updateBookMetadata(bookId: String, title: String?, author: String?, 
     )
 }
 }
+public func deletePdfAnnotation(annotationId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_delete_pdf_annotation(
+        FfiConverterString.lower(annotationId),uniffiCallStatus
+    )
+}
+}
+public func exportPdfAnnotations(bookId: String, format: PdfAnnotationExportFormat)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_export_pdf_annotations(
+        FfiConverterString.lower(bookId),
+        FfiConverterTypePdfAnnotationExportFormat_lower(format),uniffiCallStatus
+    )
+})
+}
+public func importPdfAnnotationsJson(bookId: String, jsonPayload: String)throws  -> UInt32  {
+    return try  FfiConverterUInt32.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_import_pdf_annotations_json(
+        FfiConverterString.lower(bookId),
+        FfiConverterString.lower(jsonPayload),uniffiCallStatus
+    )
+})
+}
+public func listPdfAnnotations(bookId: String)throws  -> [PdfAnnotationRecord]  {
+    return try  FfiConverterSequenceTypePdfAnnotationRecord.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_list_pdf_annotations(
+        FfiConverterString.lower(bookId),uniffiCallStatus
+    )
+})
+}
+public func savePdfAnnotation(input: NewPdfAnnotation)throws  -> PdfAnnotationRecord  {
+    return try  FfiConverterTypePdfAnnotationRecord_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_save_pdf_annotation(
+        FfiConverterTypeNewPdfAnnotation_lower(input),uniffiCallStatus
+    )
+})
+}
+public func updatePdfAnnotationNote(annotationId: String, contents: String, colorHex: String?)throws  -> PdfAnnotationRecord  {
+    return try  FfiConverterTypePdfAnnotationRecord_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_update_pdf_annotation_note(
+        FfiConverterString.lower(annotationId),
+        FfiConverterString.lower(contents),
+        FfiConverterOptionString.lower(colorHex),uniffiCallStatus
+    )
+})
+}
 /**
  * Add a user bookmark at a structural EPUB reading location.
  */
@@ -2665,6 +3288,24 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moonreader_core_checksum_func_update_book_metadata() != 23689) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_delete_pdf_annotation() != 48928) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_export_pdf_annotations() != 24129) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_import_pdf_annotations_json() != 43054) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_list_pdf_annotations() != 57134) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_save_pdf_annotation() != 15979) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_update_pdf_annotation_note() != 58944) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moonreader_core_checksum_func_add_reader_bookmark() != 19090) {

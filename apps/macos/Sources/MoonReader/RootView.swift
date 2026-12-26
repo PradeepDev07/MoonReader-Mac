@@ -73,7 +73,14 @@ struct RootView: View {
         .sheet(isPresented: $isReaderPresented, onDismiss: refreshLibrary) {
             if let book = selectedBookForReading {
                 NavigationStack {
-                    EPUBReaderScreen(book: book)
+                    switch book.format {
+                    case .epub:
+                        EPUBReaderScreen(book: book)
+                    case .pdf:
+                        PDFReaderScreen(book: book)
+                    case .text, .markdown, .html:
+                        EmptyStateView(title: "Reader coming soon", systemImage: "doc.text")
+                    }
                 }
             }
         }
@@ -140,13 +147,13 @@ struct RootView: View {
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) {
-                            if case .epub = book.format {
+                            if book.format == .epub || book.format == .pdf {
                                 selectedBookForReading = book
                                 isReaderPresented = true
                             }
                         }
                         .contextMenu {
-                            if case .epub = book.format {
+                            if book.format == .epub || book.format == .pdf {
                                 Button("Read") {
                                     selectedBookForReading = book
                                     isReaderPresented = true
@@ -236,7 +243,7 @@ struct RootView: View {
                             }
                         }
                         Spacer()
-                        if case .epub = entry.book.format {
+                        if entry.book.format == .epub || entry.book.format == .pdf {
                             Button("Continue") {
                                 selectedBookForReading = entry.book
                                 isReaderPresented = true
