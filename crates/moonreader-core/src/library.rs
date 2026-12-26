@@ -487,6 +487,32 @@ pub fn list_tags() -> Result<Vec<TagRecord>, CoreError> {
         .map_err(|error| CoreError::Storage(error.to_string()))
 }
 
+/// Return the tags currently attached to a book, alphabetically.
+#[uniffi::export]
+pub fn list_tags_for_book(book_id: String) -> Result<Vec<TagRecord>, CoreError> {
+    let connection = open_database(&database_path()?)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT t.id, t.name, t.created_at
+             FROM tags t
+             INNER JOIN book_tags bt ON bt.tag_id = t.id
+             WHERE bt.book_id = ?1
+             ORDER BY t.name COLLATE NOCASE",
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    let rows = statement
+        .query_map([book_id], |row| {
+            Ok(TagRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                created_at: row.get(2)?,
+            })
+        })
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| CoreError::Storage(error.to_string()))
+}
+
 /// Attach a tag to a book. Repeating the operation is safe.
 #[uniffi::export]
 pub fn add_tag_to_book(book_id: String, tag_id: String) -> Result<(), CoreError> {
