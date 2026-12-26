@@ -18,6 +18,8 @@ struct RootView: View {
     @State private var newCollectionName = ""
     @State private var scopedURLs: [String: URL] = [:]
     @State private var errorMessage: String?
+    @State private var sortOption = "Recently Added"
+    @State private var formatFilter = "All Formats"
 
     var body: some View {
         NavigationSplitView {
@@ -69,46 +71,91 @@ struct RootView: View {
                 message: "Import EPUB, PDF, TXT, Markdown or HTML books to get started."
             )
         } else {
-            List(books, id: \.id) { book in
-                HStack(spacing: 12) {
-                    Image(systemName: symbol(for: book.format))
-                        .font(.system(size: 26))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 40)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(book.title)
-                            .font(.headline)
-                        Text("\(book.format.displayName) · \(ByteCountFormatter.string(fromByteCount: Int64(book.fileSize), countStyle: .file))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                HStack {
+                    Picker("Sort", selection: $sortOption) {
+                        Text("Recently Added").tag("Recently Added")
+                        Text("Title").tag("Title")
+                        Text("File Size").tag("File Size")
                     }
+                    .frame(maxWidth: 190)
+                    Picker("Format", selection: $formatFilter) {
+                        Text("All Formats").tag("All Formats")
+                        ForEach(["EPUB", "PDF", "TXT", "Markdown", "HTML"], id: \.self) { format in
+                            Text(format).tag(format)
+                        }
+                    }
+                    .frame(maxWidth: 160)
                     Spacer()
+                    Text("\(displayedBooks.count) books")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 4)
-                .contextMenu {
-                    Menu("Add to Collection") {
-                        if collections.isEmpty {
-                            Text("Create a collection first")
-                        } else {
-                            ForEach(collections, id: \.id) { collection in
-                                Button(collection.name) {
-                                    add(book, to: collection)
+                .padding([.horizontal, .top])
+                if displayedBooks.isEmpty {
+                    EmptyStateView(
+                        title: "No matching books",
+                        systemImage: "line.3.horizontal.decrease",
+                        message: "Try changing the format filter."
+                    )
+                } else {
+                    List(displayedBooks, id: \.id) { book in
+                        HStack(spacing: 12) {
+                            Image(systemName: symbol(for: book.format))
+                                .font(.system(size: 26))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 40)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(book.title)
+                                    .font(.headline)
+                                Text("\(book.format.displayName) · \(ByteCountFormatter.string(fromByteCount: Int64(book.fileSize), countStyle: .file))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
+                        .contextMenu {
+                            Menu("Add to Collection") {
+                                if collections.isEmpty {
+                                    Text("Create a collection first")
+                                } else {
+                                    ForEach(collections, id: \.id) { collection in
+                                        Button(collection.name) {
+                                            add(book, to: collection)
+                                        }
+                                    }
                                 }
+                            }
+                            Button("Manage Tags…") {
+                                openTagManager(for: book)
+                            }
+                            Button("Remove from Library", role: .destructive) {
+                                removeBook(book)
                             }
                         }
                     }
-                    Button("Manage Tags…") {
-                        openTagManager(for: book)
-                    }
-                    Button("Remove from Library", role: .destructive) {
-                        removeBook(book)
-                    }
+                    .listStyle(.inset)
                 }
             }
-            .listStyle(.inset)
             .navigationTitle("Library (\(books.count))")
         }
+    }
+
+    private var displayedBooks: [BookRecord] {
+        var result = books.filter { book in
+            formatFilter == "All Formats" || book.format.displayName == formatFilter
+        }
+        switch sortOption {
+        case "Title":
+            result.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case "File Size":
+            result.sort { $0.fileSize > $1.fileSize }
+        default:
+            result.sort { $0.importedAt > $1.importedAt }
+        }
+        return result
     }
 
     private var tagManagementSheet: some View {
@@ -154,7 +201,7 @@ struct RootView: View {
             selectedBookTagIDs = Set(try listTagsForBook(bookId: book.id).map(\.id))
             isTagSheetPresented = true
         } catch {
-            errorMessage = "Could not load tags: \\(error)"
+            errorMessage = "Could not load tags: \(error)"
         }
     }
 
@@ -169,7 +216,7 @@ struct RootView: View {
                 selectedBookTagIDs.remove(tag.id)
             }
         } catch {
-            errorMessage = "Could not update book tags: \\(error)"
+            errorMessage = "Could not update book tags: \(error)"
         }
     }
 
@@ -181,7 +228,7 @@ struct RootView: View {
             newTagName = ""
             tags = try listTags()
         } catch {
-            errorMessage = "Could not create tag: \\(error)"
+            errorMessage = "Could not create tag: \(error)"
         }
     }
 
@@ -229,7 +276,7 @@ struct RootView: View {
                                     try removeBookFromCollection(bookId: book.id, collectionId: selectedCollection.id)
                                     refreshSelectedCollection()
                                 } catch {
-                                    errorMessage = "Could not remove book from collection: \\(error)"
+                                    errorMessage = "Could not remove book from collection: \(error)"
                                 }
                             }
                         }
@@ -267,7 +314,7 @@ struct RootView: View {
                 refreshSelectedCollection()
             }
         } catch {
-            errorMessage = "Could not add book to collection: \\(error)"
+            errorMessage = "Could not add book to collection: \(error)"
         }
     }
 
@@ -276,7 +323,7 @@ struct RootView: View {
         do {
             collectionBooks = try listBooksInCollection(collectionId: selectedCollection.id)
         } catch {
-            errorMessage = "Could not load collection: \\(error)"
+            errorMessage = "Could not load collection: \(error)"
         }
     }
 
