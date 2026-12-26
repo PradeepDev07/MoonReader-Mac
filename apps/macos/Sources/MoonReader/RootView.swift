@@ -92,7 +92,7 @@ struct RootView: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedContentTypes = ["epub", "pdf", "txt", "md", "markdown", "html", "htm"]
-            .compactMap(UTType.init(filenameExtension:))
+            .compactMap { UTType(filenameExtension: $0, conformingTo: nil) }
 
         guard panel.runModal() == .OK else { return }
 
@@ -128,7 +128,7 @@ struct RootView: View {
 
     private func removeBook(_ book: BookRecord) {
         do {
-            try removeBook(bookId: book.id)
+            try MoonReaderCore.removeBook(bookId: book.id)
             refreshLibrary()
         } catch {
             errorMessage = String(describing: error)
