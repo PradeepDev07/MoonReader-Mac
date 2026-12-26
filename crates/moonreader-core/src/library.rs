@@ -173,8 +173,7 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
     drop(file);
 
     let mut hasher = blake3::Hasher::new();
-    let mut file =
-        File::open(&path).map_err(|error| CoreError::InvalidInput(error.to_string()))?;
+    let mut file = File::open(&path).map_err(|error| CoreError::InvalidInput(error.to_string()))?;
     let mut buffer = [0_u8; 64 * 1024];
     loop {
         let count = file
@@ -294,8 +293,7 @@ mod tests {
 
     #[test]
     fn initializes_catalog_schema_and_migration_record() {
-        let path =
-            std::env::temp_dir().join(format!("moonreader-{}.sqlite", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("moonreader-{}.sqlite", uuid::Uuid::new_v4()));
         let connection = open_database(&path).expect("database should initialize");
         let version: i64 = connection
             .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
