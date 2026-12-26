@@ -730,6 +730,27 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn extracts_epub_package_metadata() {
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!("moonreader-metadata-{}.epub", uuid::Uuid::new_v4()));
+        let file = std::fs::File::create(&path).expect("fixture should be created");
+        let mut archive = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        archive.start_file("META-INF/container.xml", options).unwrap();
+        archive.write_all(br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>"#).unwrap();
+        archive.start_file("OPS/content.opf", options).unwrap();
+        archive.write_all(br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Sample Novel</dc:title><dc:creator>Jane Author</dc:creator><dc:publisher>Example Press</dc:publisher><dc:description>A sample description.</dc:description></metadata></package>"#).unwrap();
+        archive.finish().unwrap();
+
+        let metadata = super::extract_epub_metadata(&path).expect("metadata should parse");
+        assert_eq!(metadata.title.as_deref(), Some("Sample Novel"));
+        assert_eq!(metadata.author.as_deref(), Some("Jane Author"));
+        assert_eq!(metadata.publisher.as_deref(), Some("Example Press"));
+        assert_eq!(metadata.description.as_deref(), Some("A sample description."));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn identifies_supported_formats_from_extension_and_signature() {
         assert_eq!(
             identify_format(Path::new("novel.pdf"), b"%PDF-1.7"),
