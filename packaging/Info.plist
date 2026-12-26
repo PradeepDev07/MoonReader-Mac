@@ -8,6 +8,8 @@
     <string>MoonReader Mac</string>
     <key>CFBundleExecutable</key>
     <string>MoonReader</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.pradeepdev.moonreader</string>
     <key>CFBundleInfoDictionaryVersion</key>

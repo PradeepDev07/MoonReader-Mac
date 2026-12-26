@@ -44,6 +44,13 @@ printf 'APPL????' > "$APP_BUNDLE/Contents/PkgInfo"
 cp "$EXECUTABLE_PATH" "$APP_BUNDLE/Contents/MacOS/MoonReader"
 cp "$DYLIB_PATH" "$APP_BUNDLE/Contents/Frameworks/libmoonreader_core.dylib"
 
+ICON_PATH="$ROOT_DIR/packaging/AppIcon.icns"
+if [ ! -f "$ICON_PATH" ]; then
+  echo "error: missing app icon at $ICON_PATH" >&2
+  exit 1
+fi
+cp "$ICON_PATH" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+
 chmod +x "$APP_BUNDLE/Contents/MacOS/MoonReader"
 install_name_tool -delete_rpath "$ROOT_DIR/target/debug" "$APP_BUNDLE/Contents/MacOS/MoonReader" 2>/dev/null || true
 install_name_tool -id "@rpath/libmoonreader_core.dylib" "$APP_BUNDLE/Contents/Frameworks/libmoonreader_core.dylib"
