@@ -158,12 +158,19 @@ private struct EPUBWebView: NSViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
 
         let style = Self.readerStyle(fontScale: fontScale, theme: theme)
-        let styleSheet = WKUserStyleSheet(
-            source: style,
+        let styleScript = """
+        (() => {
+            const style = document.createElement('style');
+            style.textContent = \(JSON.stringify(style));
+            (document.head || document.documentElement).appendChild(style);
+        })();
+        """
+        let userScript = WKUserScript(
+            source: styleScript,
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: false
         )
-        configuration.userContentController.addUserStyleSheet(styleSheet)
+        configuration.userContentController.addUserScript(userScript)
         configuration.setURLSchemeHandler(
             EPUBResourceSchemeHandler(filePath: filePath),
             forURLScheme: "moonreader-epub"
