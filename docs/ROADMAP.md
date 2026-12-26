@@ -16,7 +16,7 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [~] Import records with BLAKE3 fingerprints and duplicate detection
 - [~] Bookshelf listing and remove-from-library (source files are retained)
 - [x] Persistent security-scoped bookmarks for sandbox-safe access after relaunch
-- [ ] EPUB/PDF metadata extraction (current title is derived from filename)
+- [~] EPUB package metadata extraction (title, creator, publisher and description); PDF metadata pending
 - [ ] Cover thumbnails
 - [~] Collections and tags (SQLite relationships and collection creation/list UI); sorting and filters remain
 - [ ] Import progress, cancellation and large-file UX
