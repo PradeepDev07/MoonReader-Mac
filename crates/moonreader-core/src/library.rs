@@ -54,6 +54,7 @@ pub struct BookRecord {
     pub author: Option<String>,
     pub publisher: Option<String>,
     pub description: Option<String>,
+    pub cover_path: Option<String>,
 }
 
 fn database_path() -> Result<PathBuf, CoreError> {
@@ -195,6 +196,25 @@ fn open_database(path: &Path) -> Result<Connection, CoreError> {
             .map_err(|error| CoreError::Storage(error.to_string()))?;
     }
 
+    // Migration 4: optional extracted cover image stored outside the source EPUB.
+    if version < 4 {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute_batch("ALTER TABLE books ADD COLUMN cover_path TEXT;")
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (4, ?1)",
+                [unix_timestamp()],
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+    }
+
     Ok(connection)
 }
 
@@ -217,7 +237,7 @@ fn identify_format(path: &Path, header: &[u8]) -> Result<BookFormat, CoreError> 
         "pdf" => Err(CoreError::Document(
             "file does not have a valid PDF header".to_owned(),
         )),
-        "epub" if header.starts_with(b"PK\\x03\\x04") || header.starts_with(b"PK\\x05\\x06") => {
+        "epub" if header.starts_with(b"PK\x03\x04") || header.starts_with(b"PK\x05\x06") => {
             Ok(BookFormat::Epub)
         }
         "epub" => Err(CoreError::Document(
@@ -246,10 +266,11 @@ fn record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookRecord> {
         author: row.get(7)?,
         publisher: row.get(8)?,
         description: row.get(9)?,
+        cover_path: row.get(10)?,
     })
 }
 
-const BOOK_COLUMNS: &str = "id, title, format, file_path, file_size, content_hash, imported_at, author, publisher, description";
+const BOOK_COLUMNS: &str = "id, title, format, file_path, file_size, content_hash, imported_at, author, publisher, description, cover_path";
 
 /// Read a small XML member from an EPUB without allowing unbounded decompression.
 fn read_epub_xml<R: Read + Seek>(
@@ -330,6 +351,157 @@ fn extract_epub_metadata(path: &Path) -> Result<ExtractedMetadata, CoreError> {
     })
 }
 
+
+const MAX_COVER_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Resolve a manifest href relative to the package document without permitting traversal.
+fn safe_archive_member_path(package_path: &str, href: &str) -> Option<String> {
+    if href.is_empty()
+        || href.starts_with('/')
+        || href.contains(['\\', ':', '?', '#', '%'])
+    {
+        return None;
+    }
+
+    let mut parts = Vec::new();
+    if let Some((parent, _)) = package_path.rsplit_once('/') {
+        for part in parent.split('/') {
+            if part.is_empty() || part == "." {
+                continue;
+            }
+            if part == ".." {
+                return None;
+            }
+            parts.push(part);
+        }
+    }
+
+    for part in href.split('/') {
+        match part {
+            "" | "." => return None,
+            ".." => return None,
+            value => parts.push(value),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Only raster formats with simple, well-known signatures are accepted as covers.
+fn detected_cover_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("jpg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+/// Read the EPUB 3 cover-image property or EPUB 2 cover metadata reference.
+fn extract_epub_cover(path: &Path) -> Result<Option<(Vec<u8>, &'static str)>, CoreError> {
+    let file = File::open(path)
+        .map_err(|error| CoreError::Document(format!("cannot open EPUB: {error}")))?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|error| CoreError::Document(format!("invalid EPUB archive: {error}")))?;
+    if archive.len() > 20_000 {
+        return Err(CoreError::Document(
+            "EPUB contains too many archive entries".to_owned(),
+        ));
+    }
+
+    let container = read_epub_xml(&mut archive, "META-INF/container.xml")?;
+    let container_doc = roxmltree::Document::parse(&container)
+        .map_err(|error| CoreError::Document(format!("invalid EPUB container.xml: {error}")))?;
+    let package_path = container_doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
+        .and_then(|node| node.attribute("full-path"))
+        .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))?;
+    let package = read_epub_xml(&mut archive, package_path)?;
+    let package_doc = roxmltree::Document::parse(&package)
+        .map_err(|error| CoreError::Document(format!("invalid EPUB package metadata: {error}")))?;
+
+    let manifest = match package_doc
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "manifest")
+    {
+        Some(node) => node,
+        None => return Ok(None),
+    };
+    let epub3_cover = manifest.descendants().find(|node| {
+        node.is_element()
+            && node.tag_name().name() == "item"
+            && node
+                .attribute("properties")
+                .is_some_and(|value| value.split_whitespace().any(|part| part == "cover-image"))
+    });
+    let epub2_cover_id = package_doc.descendants().find(|node| {
+        node.is_element()
+            && node.tag_name().name() == "meta"
+            && node.attribute("name") == Some("cover")
+    }).and_then(|node| node.attribute("content"));
+    let cover_item = epub3_cover.or_else(|| {
+        let id = epub2_cover_id?;
+        manifest.descendants().find(|node| {
+            node.is_element()
+                && node.tag_name().name() == "item"
+                && node.attribute("id") == Some(id)
+        })
+    });
+    let Some(href) = cover_item.and_then(|node| node.attribute("href")) else {
+        return Ok(None);
+    };
+    let Some(member_path) = safe_archive_member_path(package_path, href) else {
+        return Ok(None);
+    };
+
+    let mut entry = match archive.by_name(&member_path) {
+        Ok(entry) => entry,
+        Err(_) => return Ok(None),
+    };
+    if entry.is_dir()
+        || entry.size() == 0
+        || entry.size() > MAX_COVER_BYTES
+        || entry
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+    {
+        return Ok(None);
+    }
+    let mut bytes = Vec::with_capacity(entry.size() as usize);
+    entry
+        .take(MAX_COVER_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| CoreError::Document(format!("cannot read EPUB cover: {error}")))?;
+    if bytes.len() as u64 > MAX_COVER_BYTES {
+        return Ok(None);
+    }
+    let Some(extension) = detected_cover_extension(&bytes) else {
+        return Ok(None);
+    };
+    Ok(Some((bytes, extension)))
+}
+
+fn save_cover(book_id: &str, bytes: &[u8], extension: &str) -> Result<String, CoreError> {
+    let home = std::env::var_os("HOME")
+        .ok_or_else(|| CoreError::Storage("home directory is unavailable".to_owned()))?;
+    let directory = PathBuf::from(home)
+        .join("Library")
+        .join("Application Support")
+        .join("MoonReader")
+        .join("covers");
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| CoreError::Storage(format!("cannot create cover directory: {error}")))?;
+    let destination = directory.join(format!("{book_id}.{extension}"));
+    std::fs::write(&destination, bytes)
+        .map_err(|error| CoreError::Storage(format!("cannot save cover image: {error}")))?;
+    Ok(destination.to_string_lossy().into_owned())
+}
+
 /// Add an existing local book to the catalog. The original file is never modified or copied.
 #[uniffi::export]
 pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
@@ -400,10 +572,18 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
     }
 
     let id = Uuid::new_v4().to_string();
+    let cover_path = if format == BookFormat::Epub {
+        match extract_epub_cover(&path)? {
+            Some((bytes, extension)) => Some(save_cover(&id, &bytes, extension)?),
+            None => None,
+        }
+    } else {
+        None
+    };
     connection
         .execute(
-            "INSERT INTO books(id, title, format, file_path, file_size, content_hash, imported_at, author, publisher, description)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO books(id, title, format, file_path, file_size, content_hash, imported_at, author, publisher, description, cover_path)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 id,
                 title,
@@ -414,7 +594,8 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
                 imported_at,
                 extracted_metadata.author,
                 extracted_metadata.publisher,
-                extracted_metadata.description
+                extracted_metadata.description,
+                cover_path
             ],
         )
         .map_err(|error| CoreError::Storage(error.to_string()))?;
@@ -577,7 +758,7 @@ pub fn list_books_in_collection(collection_id: String) -> Result<Vec<BookRecord>
     let mut statement = connection
         .prepare(
             "SELECT b.id, b.title, b.format, b.file_path, b.file_size, b.content_hash, b.imported_at,
-                    b.author, b.publisher, b.description
+                    b.author, b.publisher, b.description, b.cover_path
              FROM books b
              INNER JOIN book_collections bc ON bc.book_id = b.id
              WHERE bc.collection_id = ?1
@@ -769,7 +950,7 @@ mod tests {
             Ok(BookFormat::Pdf)
         );
         assert_eq!(
-            identify_format(Path::new("novel.epub"), b"PK\\x03\\x04"),
+            identify_format(Path::new("novel.epub"), b"PK\x03\x04"),
             Ok(BookFormat::Epub)
         );
         assert_eq!(
@@ -789,7 +970,7 @@ mod tests {
                 row.get(0)
             })
             .expect("migration version should be queryable");
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }
