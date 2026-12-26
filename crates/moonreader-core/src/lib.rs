@@ -6,11 +6,11 @@
 uniffi::setup_scaffolding!();
 
 pub mod app_info;
-pub mod error;
+pub mod error;\npub mod epub;
 pub mod library;
 
 pub use app_info::AppInfo;
-pub use error::CoreError;
+pub use error::CoreError;\npub use epub::{EpubResource, read_epub_resource};
 pub use library::{
     BookFormat, BookRecord, CollectionRecord, EpubContents, EpubNavigationItem, EpubSpineItem,
     TagRecord, add_book_to_collection, add_tag_to_book, create_collection, create_tag,
