@@ -22,6 +22,8 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Generate UniFFI Swift bindings
+        run: bash scripts/generate-swift-bindings.sh
 
   swift:
     name: Swift macOS shell
