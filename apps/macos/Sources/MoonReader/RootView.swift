@@ -8,6 +8,11 @@ struct RootView: View {
     @State private var coreInfo = appInfo()
     @State private var books: [BookRecord] = []
     @State private var collections: [CollectionRecord] = []
+    @State private var tags: [TagRecord] = []
+    @State private var newTagName = ""
+    @State private var selectedBookForTags: BookRecord?
+    @State private var selectedBookTagIDs: Set<String> = []
+    @State private var isTagSheetPresented = false
     @State private var collectionBooks: [BookRecord] = []
     @State private var selectedCollection: CollectionRecord?
     @State private var newCollectionName = ""
@@ -50,6 +55,9 @@ struct RootView: View {
         } message: {
             Text(errorMessage ?? "An unknown error occurred.")
         }
+        .sheet(isPresented: $isTagSheetPresented) {
+            tagManagementSheet
+        }
     }
 
     @ViewBuilder
@@ -90,6 +98,9 @@ struct RootView: View {
                             }
                         }
                     }
+                    Button("Manage Tags…") {
+                        openTagManager(for: book)
+                    }
                     Button("Remove from Library", role: .destructive) {
                         removeBook(book)
                     }
@@ -97,6 +108,80 @@ struct RootView: View {
             }
             .listStyle(.inset)
             .navigationTitle("Library (\(books.count))")
+        }
+    }
+
+    private var tagManagementSheet: some View {
+        NavigationStack {
+            Form {
+                Section("Tags for \(selectedBookForTags?.title ?? "Book")") {
+                    if tags.isEmpty {
+                        Text("Create a tag below to get started.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(tags, id: \.id) { tag in
+                            Toggle(tag.name, isOn: Binding(
+                                get: { selectedBookTagIDs.contains(tag.id) },
+                                set: { updateTagAssignment($0, tag: tag) }
+                            ))
+                        }
+                    }
+                }
+                Section("Create Tag") {
+                    HStack {
+                        TextField("Tag name", text: $newTagName)
+                        Button("Add") {
+                            createTagFromInput()
+                        }
+                        .disabled(newTagName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .navigationTitle("Manage Tags")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { isTagSheetPresented = false }
+                }
+            }
+        }
+        .frame(minWidth: 360, minHeight: 420)
+    }
+
+    private func openTagManager(for book: BookRecord) {
+        do {
+            selectedBookForTags = book
+            tags = try listTags()
+            selectedBookTagIDs = Set(try listTagsForBook(bookId: book.id).map(\.id))
+            isTagSheetPresented = true
+        } catch {
+            errorMessage = "Could not load tags: \\(error)"
+        }
+    }
+
+    private func updateTagAssignment(_ isAssigned: Bool, tag: TagRecord) {
+        guard let book = selectedBookForTags else { return }
+        do {
+            if isAssigned {
+                try addTagToBook(bookId: book.id, tagId: tag.id)
+                selectedBookTagIDs.insert(tag.id)
+            } else {
+                try removeTagFromBook(bookId: book.id, tagId: tag.id)
+                selectedBookTagIDs.remove(tag.id)
+            }
+        } catch {
+            errorMessage = "Could not update book tags: \\(error)"
+        }
+    }
+
+    private func createTagFromInput() {
+        let name = newTagName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        do {
+            _ = try createTag(name: name)
+            newTagName = ""
+            tags = try listTags()
+        } catch {
+            errorMessage = "Could not create tag: \\(error)"
         }
     }
 
@@ -251,6 +336,7 @@ struct RootView: View {
         do {
             books = try listBooks()
             collections = try listCollections()
+            tags = try listTags()
             restoreSecurityScopedAccess(for: books)
         } catch {
             errorMessage = String(describing: error)
