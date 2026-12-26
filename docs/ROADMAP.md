@@ -73,9 +73,9 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] Privacy and security review (documented in docs/SECURITY.md; Rust and Swift CI passed)
 
 ## 1.0 Distribution
-- [~] Signed macOS application (automated .app bundle, entitlements, and codesign script in scripts/package-macos.sh; ad-hoc signed locally, Developer ID signing requires Apple Developer certificate)
+- [~] Signed macOS application (automated .app bundle, entitlements, and codesign script in scripts/package-macos.sh; ad-hoc signed and verified in CI, Developer ID signing requires Apple Developer certificate)
 - [!] Notarization (xcrun notarytool + stapler automated in scripts/package-macos.sh; blocked on Apple Developer ID credentials and Xcode notarytool)
-- [~] DMG packaging (hdiutil UDZO DMG creation and verification in scripts/package-macos.sh and .github/workflows/release.yml; CI pending)
-- [~] Release notes and user documentation (docs/USER_GUIDE.md, docs/RELEASE_NOTES.md, README.md, docs/DEVELOPMENT.md updated; CI pending)
+- [x] DMG packaging (hdiutil UDZO DMG creation and hdiutil verify passed in GitHub Actions CI)
+- [x] Release notes and user documentation (docs/USER_GUIDE.md, docs/RELEASE_NOTES.md, README.md, docs/DEVELOPMENT.md updated; CI passed)
 
 A checkbox is only marked complete after implementation and relevant automated/manual validation.
