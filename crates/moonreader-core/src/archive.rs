@@ -183,6 +183,73 @@ pub fn read_bounded_entry<R: Read + Seek>(
     Ok(bytes)
 }
 
+/// Parsing options allowing standard document DOCTYPE declarations while bounding XML node count.
+pub(crate) const SAFE_XML_OPTIONS: roxmltree::ParsingOptions = roxmltree::ParsingOptions {
+    allow_dtd: true,
+    nodes_limit: 500_000,
+};
+
+/// Reject custom `<!ENTITY` declarations and replace common XHTML named entities with numeric forms.
+pub(crate) fn prepare_safe_xml(raw: &str) -> Result<std::borrow::Cow<'_, str>, CoreError> {
+    if raw
+        .as_bytes()
+        .windows(8)
+        .any(|window| window.eq_ignore_ascii_case(b"<!entity"))
+    {
+        return Err(CoreError::Document(
+            "unsafe XML entity declaration detected".to_owned(),
+        ));
+    }
+
+    const HTML_ENTITIES: [(&str, &str); 21] = [
+        ("&nbsp;", "&#160;"),
+        ("&mdash;", "&#8212;"),
+        ("&ndash;", "&#8211;"),
+        ("&hellip;", "&#8230;"),
+        ("&lsquo;", "&#8216;"),
+        ("&rsquo;", "&#8217;"),
+        ("&ldquo;", "&#8220;"),
+        ("&rdquo;", "&#8221;"),
+        ("&laquo;", "&#171;"),
+        ("&raquo;", "&#187;"),
+        ("&copy;", "&#169;"),
+        ("&reg;", "&#174;"),
+        ("&trade;", "&#8482;"),
+        ("&bull;", "&#8226;"),
+        ("&middot;", "&#183;"),
+        ("&sect;", "&#167;"),
+        ("&para;", "&#182;"),
+        ("&deg;", "&#176;"),
+        ("&times;", "&#215;"),
+        ("&divide;", "&#247;"),
+        ("&shy;", "&#173;"),
+    ];
+
+    if !raw.contains('&') || !HTML_ENTITIES.iter().any(|(name, _)| raw.contains(name)) {
+        return Ok(std::borrow::Cow::Borrowed(raw));
+    }
+
+    let mut normalized = raw.to_owned();
+    for (name, numeric) in HTML_ENTITIES {
+        if normalized.contains(name) {
+            normalized = normalized.replace(name, numeric);
+        }
+    }
+    Ok(std::borrow::Cow::Owned(normalized))
+}
+
+/// Safely parse untrusted XML with DTD header support while blocking entity expansion declarations.
+pub(crate) fn parse_xml_with<T>(
+    raw: &str,
+    context: &str,
+    handler: impl FnOnce(roxmltree::Document<'_>) -> Result<T, CoreError>,
+) -> Result<T, CoreError> {
+    let prepared = prepare_safe_xml(raw)?;
+    let doc = roxmltree::Document::parse_with_options(&prepared, SAFE_XML_OPTIONS)
+        .map_err(|error| CoreError::Document(format!("{context}: {error}")))?;
+    handler(doc)
+}
+
 /// Validate an EPUB container archive and return its entry/size summary.
 #[uniffi::export]
 pub fn inspect_epub_archive(file_path: String) -> Result<ArchiveSummary, CoreError> {

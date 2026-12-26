@@ -1,6 +1,9 @@
 //! Safe, bounded parsers and HTML/image adapters for TXT, Markdown, HTML, CBZ, FB2, RTF, DOCX, and ODT.
 use crate::CoreError;
-use crate::archive::{ArchiveLimits, inspect_zip_file, read_bounded_entry, validate_member_path};
+use crate::archive::{
+    ArchiveLimits, SAFE_XML_OPTIONS, inspect_zip_file, parse_xml_with, prepare_safe_xml,
+    read_bounded_entry, validate_member_path,
+};
 use crate::epub::{EpubResource, sanitize_markup};
 use crate::library::{BookFormat, EpubNavigationItem};
 use std::collections::HashMap;
@@ -373,7 +376,8 @@ fn render_html_document(raw_bytes: &[u8]) -> RenderedDocument {
 }
 
 fn render_fb2_document(raw: &str) -> Result<RenderedDocument, CoreError> {
-    let doc = roxmltree::Document::parse(raw)
+    let prepared = prepare_safe_xml(raw)?;
+    let doc = roxmltree::Document::parse_with_options(&prepared, SAFE_XML_OPTIONS)
         .map_err(|error| CoreError::Document(format!("invalid FB2 XML: {error}")))?;
     let title_info = doc
         .descendants()
@@ -780,22 +784,22 @@ fn render_rtf_document(raw: &str) -> Result<RenderedDocument, CoreError> {
 }
 
 fn parse_dublin_core_meta(xml: &str) -> DocumentMetadataSummary {
-    let Ok(doc) = roxmltree::Document::parse(xml) else {
-        return DocumentMetadataSummary::default();
-    };
-    let find_tag = |name: &str| {
-        doc.descendants()
-            .find(|n| n.is_element() && n.tag_name().name() == name)
-            .and_then(|n| n.text())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
-    DocumentMetadataSummary {
-        title: find_tag("title"),
-        author: find_tag("creator"),
-        description: find_tag("description").or_else(|| find_tag("subject")),
-    }
+    parse_xml_with(xml, "invalid metadata XML", |doc| {
+        let find_tag = |name: &str| {
+            doc.descendants()
+                .find(|n| n.is_element() && n.tag_name().name() == name)
+                .and_then(|n| n.text())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        Ok(DocumentMetadataSummary {
+            title: find_tag("title"),
+            author: find_tag("creator"),
+            description: find_tag("description").or_else(|| find_tag("subject")),
+        })
+    })
+    .unwrap_or_default()
 }
 
 fn render_docx_document(path: &Path) -> Result<RenderedDocument, CoreError> {
@@ -807,7 +811,8 @@ fn render_docx_document(path: &Path) -> Result<RenderedDocument, CoreError> {
 
     let doc_bytes = read_bounded_entry(&mut archive, "word/document.xml", MAX_DOCUMENT_BYTES)?;
     let doc_xml = String::from_utf8_lossy(&doc_bytes);
-    let doc = roxmltree::Document::parse(&doc_xml)
+    let prepared = prepare_safe_xml(&doc_xml)?;
+    let doc = roxmltree::Document::parse_with_options(&prepared, SAFE_XML_OPTIONS)
         .map_err(|error| CoreError::Document(format!("invalid DOCX document.xml: {error}")))?;
 
     let meta = read_bounded_entry(&mut archive, "docProps/core.xml", 2 * 1024 * 1024)
@@ -919,7 +924,8 @@ fn render_odt_document(path: &Path) -> Result<RenderedDocument, CoreError> {
 
     let content_bytes = read_bounded_entry(&mut archive, "content.xml", MAX_DOCUMENT_BYTES)?;
     let content_xml = String::from_utf8_lossy(&content_bytes);
-    let doc = roxmltree::Document::parse(&content_xml)
+    let prepared = prepare_safe_xml(&content_xml)?;
+    let doc = roxmltree::Document::parse_with_options(&prepared, SAFE_XML_OPTIONS)
         .map_err(|error| CoreError::Document(format!("invalid ODT content.xml: {error}")))?;
 
     let meta = read_bounded_entry(&mut archive, "meta.xml", 2 * 1024 * 1024)

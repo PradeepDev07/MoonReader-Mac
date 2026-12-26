@@ -1,5 +1,5 @@
 //! Local library catalog and safe file identification.
-use crate::archive::{ArchiveLimits, inspect_zip_file, read_bounded_entry};
+use crate::archive::{ArchiveLimits, inspect_zip_file, parse_xml_with, read_bounded_entry};
 use crate::error::CoreError;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::fs::File;
@@ -510,35 +510,36 @@ fn extract_epub_metadata(path: &Path) -> Result<ExtractedMetadata, CoreError> {
     }
 
     let container = read_epub_xml(&mut archive, "META-INF/container.xml")?;
-    let container_doc = roxmltree::Document::parse(&container)
-        .map_err(|error| CoreError::Document(format!("invalid EPUB container.xml: {error}")))?;
-    let package_path = container_doc
-        .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
-        .and_then(|node| node.attribute("full-path"))
-        .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))?;
-
-    let package = read_epub_xml(&mut archive, package_path)?;
-    let package_doc = roxmltree::Document::parse(&package)
-        .map_err(|error| CoreError::Document(format!("invalid EPUB package metadata: {error}")))?;
-    let metadata_node = package_doc
-        .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == "metadata")
-        .ok_or_else(|| CoreError::Document("EPUB metadata section is missing".to_owned()))?;
-
-    let value = |name: &str| {
-        metadata_node
+    let package_path = parse_xml_with(&container, "invalid EPUB container.xml", |container_doc| {
+        container_doc
             .descendants()
-            .find(|node| node.is_element() && node.tag_name().name() == name)
-            .map(|node| node.text().unwrap_or_default().trim().to_owned())
-            .filter(|value| !value.is_empty())
-    };
+            .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
+            .and_then(|node| node.attribute("full-path"))
+            .map(str::to_owned)
+            .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))
+    })?;
 
-    Ok(ExtractedMetadata {
-        title: value("title"),
-        author: value("creator"),
-        publisher: value("publisher"),
-        description: value("description"),
+    let package = read_epub_xml(&mut archive, &package_path)?;
+    parse_xml_with(&package, "invalid EPUB package metadata", |package_doc| {
+        let metadata_node = package_doc
+            .descendants()
+            .find(|node| node.is_element() && node.tag_name().name() == "metadata")
+            .ok_or_else(|| CoreError::Document("EPUB metadata section is missing".to_owned()))?;
+
+        let value = |name: &str| {
+            metadata_node
+                .descendants()
+                .find(|node| node.is_element() && node.tag_name().name() == name)
+                .map(|node| node.text().unwrap_or_default().trim().to_owned())
+                .filter(|value| !value.is_empty())
+        };
+
+        Ok(ExtractedMetadata {
+            title: value("title"),
+            author: value("creator"),
+            publisher: value("publisher"),
+            description: value("description"),
+        })
     })
 }
 
@@ -576,14 +577,14 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         .map_err(|error| CoreError::Document(format!("invalid EPUB archive: {error}")))?;
 
     let container = read_epub_xml(&mut archive, "META-INF/container.xml")?;
-    let container_doc = roxmltree::Document::parse(&container)
-        .map_err(|error| CoreError::Document(format!("invalid EPUB container.xml: {error}")))?;
-    let package_path = container_doc
-        .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
-        .and_then(|node| node.attribute("full-path"))
-        .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))?
-        .to_owned();
+    let package_path = parse_xml_with(&container, "invalid EPUB container.xml", |container_doc| {
+        container_doc
+            .descendants()
+            .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
+            .and_then(|node| node.attribute("full-path"))
+            .map(str::to_owned)
+            .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))
+    })?;
     if package_path.is_empty()
         || package_path.starts_with('/')
         || package_path.contains('\\')
@@ -597,56 +598,63 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
     }
 
     let package = read_epub_xml(&mut archive, &package_path)?;
-    let package_doc = roxmltree::Document::parse(&package)
-        .map_err(|error| CoreError::Document(format!("invalid EPUB package: {error}")))?;
-    let title = package_doc
-        .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == "title")
-        .and_then(|node| node.text())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned);
+    let (title, manifest_items, spine_refs) =
+        parse_xml_with(&package, "invalid EPUB package", |package_doc| {
+            let title = package_doc
+                .descendants()
+                .find(|node| node.is_element() && node.tag_name().name() == "title")
+                .and_then(|node| node.text())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
 
-    let manifest = package_doc
-        .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == "manifest")
-        .ok_or_else(|| CoreError::Document("EPUB manifest is missing".to_owned()))?;
-    let mut manifest_items = Vec::new();
-    for item in manifest
-        .children()
-        .filter(|node| node.is_element() && node.tag_name().name() == "item")
-    {
-        let (Some(id), Some(href), Some(media_type)) = (
-            item.attribute("id"),
-            item.attribute("href"),
-            item.attribute("media-type"),
-        ) else {
-            continue;
-        };
-        if let Some(path) = safe_archive_member_path(&package_path, href) {
-            manifest_items.push((
-                id.to_owned(),
-                path,
-                media_type.to_owned(),
-                item.attribute("properties").unwrap_or_default().to_owned(),
-            ));
-        }
-    }
+            let manifest = package_doc
+                .descendants()
+                .find(|node| node.is_element() && node.tag_name().name() == "manifest")
+                .ok_or_else(|| CoreError::Document("EPUB manifest is missing".to_owned()))?;
+            let mut manifest_items = Vec::new();
+            for item in manifest
+                .children()
+                .filter(|node| node.is_element() && node.tag_name().name() == "item")
+            {
+                let (Some(id), Some(href), Some(media_type)) = (
+                    item.attribute("id"),
+                    item.attribute("href"),
+                    item.attribute("media-type"),
+                ) else {
+                    continue;
+                };
+                if let Some(path) = safe_archive_member_path(&package_path, href) {
+                    manifest_items.push((
+                        id.to_owned(),
+                        path,
+                        media_type.to_owned(),
+                        item.attribute("properties").unwrap_or_default().to_owned(),
+                    ));
+                }
+            }
 
-    let spine = package_doc
-        .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == "spine")
-        .ok_or_else(|| CoreError::Document("EPUB spine is missing".to_owned()))?;
+            let spine = package_doc
+                .descendants()
+                .find(|node| node.is_element() && node.tag_name().name() == "spine")
+                .ok_or_else(|| CoreError::Document("EPUB spine is missing".to_owned()))?;
+            let mut spine_refs = Vec::new();
+            for itemref in spine
+                .children()
+                .filter(|node| node.is_element() && node.tag_name().name() == "itemref")
+            {
+                if let Some(idref) = itemref.attribute("idref") {
+                    spine_refs.push((idref.to_owned(), itemref.attribute("linear") != Some("no")));
+                }
+            }
+
+            Ok((title, manifest_items, spine_refs))
+        })?;
+
     let mut reading_order = Vec::new();
-    for itemref in spine
-        .children()
-        .filter(|node| node.is_element() && node.tag_name().name() == "itemref")
-    {
-        let Some(idref) = itemref.attribute("idref") else {
-            continue;
-        };
+    for (idref, linear) in spine_refs {
         let Some((_, href, media_type, _)) =
-            manifest_items.iter().find(|(id, _, _, _)| id == idref)
+            manifest_items.iter().find(|(id, _, _, _)| id == &idref)
         else {
             continue;
         };
@@ -665,7 +673,7 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         reading_order.push(EpubSpineItem {
             href: href.clone(),
             media_type: media_type.clone(),
-            linear: itemref.attribute("linear") != Some("no"),
+            linear,
         });
     }
 
@@ -683,59 +691,78 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         .map(|(_, href, _, _)| href.clone());
 
     let mut navigation = Vec::new();
+    let mut parsed_nav = false;
     if let Some(nav_path) = nav_path {
         let nav_xml = read_epub_xml(&mut archive, &nav_path)?;
-        let nav_doc = roxmltree::Document::parse(&nav_xml)
-            .map_err(|error| CoreError::Document(format!("invalid EPUB navigation: {error}")))?;
-        for anchor in nav_doc
-            .descendants()
-            .filter(|node| node.is_element() && node.tag_name().name() == "a")
-        {
-            let Some(raw_href) = anchor.attribute("href") else {
-                continue;
-            };
-            let href_without_fragment = raw_href.split('#').next().unwrap_or_default();
-            let Some(href) = safe_archive_member_path(&nav_path, href_without_fragment) else {
-                continue;
-            };
-            let title = anchor.text().unwrap_or_default().trim();
-            if !title.is_empty() {
-                navigation.push(EpubNavigationItem {
-                    title: title.to_owned(),
-                    href,
-                });
+        match parse_xml_with(&nav_xml, "invalid EPUB navigation", |nav_doc| {
+            let mut items = Vec::new();
+            for anchor in nav_doc
+                .descendants()
+                .filter(|node| node.is_element() && node.tag_name().name() == "a")
+            {
+                let Some(raw_href) = anchor.attribute("href") else {
+                    continue;
+                };
+                let href_without_fragment = raw_href.split('#').next().unwrap_or_default();
+                let Some(href) = safe_archive_member_path(&nav_path, href_without_fragment) else {
+                    continue;
+                };
+                let title = anchor
+                    .descendants()
+                    .filter(|node| node.is_text())
+                    .filter_map(|node| node.text())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !title.is_empty() {
+                    items.push(EpubNavigationItem { title, href });
+                }
             }
+            Ok(items)
+        }) {
+            Ok(items) => {
+                navigation = items;
+                parsed_nav = true;
+            }
+            Err(error) if error.to_string().contains("unsafe XML entity") => return Err(error),
+            Err(_) if ncx_path.is_some() => {}
+            Err(error) => return Err(error),
         }
-    } else if let Some(ncx_path) = ncx_path {
+    }
+    if !parsed_nav && let Some(ncx_path) = ncx_path {
         let ncx_xml = read_epub_xml(&mut archive, &ncx_path)?;
-        let ncx_doc = roxmltree::Document::parse(&ncx_xml)
-            .map_err(|error| CoreError::Document(format!("invalid EPUB NCX: {error}")))?;
-        for point in ncx_doc
-            .descendants()
-            .filter(|node| node.is_element() && node.tag_name().name() == "navPoint")
-        {
-            let title = point
+        navigation = parse_xml_with(&ncx_xml, "invalid EPUB NCX", |ncx_doc| {
+            let mut items = Vec::new();
+            for point in ncx_doc
                 .descendants()
-                .find(|node| node.is_element() && node.tag_name().name() == "text")
-                .and_then(|node| node.text())
-                .unwrap_or_default()
-                .trim();
-            let raw_href = point
-                .descendants()
-                .find(|node| node.is_element() && node.tag_name().name() == "content")
-                .and_then(|node| node.attribute("src"))
-                .unwrap_or_default();
-            let href_without_fragment = raw_href.split('#').next().unwrap_or_default();
-            let Some(href) = safe_archive_member_path(&ncx_path, href_without_fragment) else {
-                continue;
-            };
-            if !title.is_empty() {
-                navigation.push(EpubNavigationItem {
-                    title: title.to_owned(),
-                    href,
-                });
+                .filter(|node| node.is_element() && node.tag_name().name() == "navPoint")
+            {
+                let title = point
+                    .descendants()
+                    .find(|node| node.is_element() && node.tag_name().name() == "text")
+                    .and_then(|node| node.text())
+                    .unwrap_or_default()
+                    .trim();
+                let raw_href = point
+                    .descendants()
+                    .find(|node| node.is_element() && node.tag_name().name() == "content")
+                    .and_then(|node| node.attribute("src"))
+                    .unwrap_or_default();
+                let href_without_fragment = raw_href.split('#').next().unwrap_or_default();
+                let Some(href) = safe_archive_member_path(&ncx_path, href_without_fragment) else {
+                    continue;
+                };
+                if !title.is_empty() {
+                    items.push(EpubNavigationItem {
+                        title: title.to_owned(),
+                        href,
+                    });
+                }
             }
-        }
+            Ok(items)
+        })?;
     }
 
     Ok(EpubContents {
@@ -811,51 +838,54 @@ fn extract_epub_cover(path: &Path) -> Result<Option<(Vec<u8>, &'static str)>, Co
     }
 
     let container = read_epub_xml(&mut archive, "META-INF/container.xml")?;
-    let container_doc = roxmltree::Document::parse(&container)
-        .map_err(|error| CoreError::Document(format!("invalid EPUB container.xml: {error}")))?;
-    let package_path = container_doc
-        .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
-        .and_then(|node| node.attribute("full-path"))
-        .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))?;
-    let package = read_epub_xml(&mut archive, package_path)?;
-    let package_doc = roxmltree::Document::parse(&package)
-        .map_err(|error| CoreError::Document(format!("invalid EPUB package metadata: {error}")))?;
-
-    let manifest = match package_doc
-        .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == "manifest")
-    {
-        Some(node) => node,
-        None => return Ok(None),
-    };
-    let epub3_cover = manifest.descendants().find(|node| {
-        node.is_element()
-            && node.tag_name().name() == "item"
-            && node
-                .attribute("properties")
-                .is_some_and(|value| value.split_whitespace().any(|part| part == "cover-image"))
-    });
-    let epub2_cover_id = package_doc
-        .descendants()
-        .find(|node| {
-            node.is_element()
-                && node.tag_name().name() == "meta"
-                && node.attribute("name") == Some("cover")
-        })
-        .and_then(|node| node.attribute("content"));
-    let cover_item = epub3_cover.or_else(|| {
-        let id = epub2_cover_id?;
-        manifest.descendants().find(|node| {
+    let package_path = parse_xml_with(&container, "invalid EPUB container.xml", |container_doc| {
+        container_doc
+            .descendants()
+            .find(|node| node.is_element() && node.tag_name().name() == "rootfile")
+            .and_then(|node| node.attribute("full-path"))
+            .map(str::to_owned)
+            .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))
+    })?;
+    let package = read_epub_xml(&mut archive, &package_path)?;
+    let cover_href = parse_xml_with(&package, "invalid EPUB package metadata", |package_doc| {
+        let manifest = match package_doc
+            .descendants()
+            .find(|node| node.is_element() && node.tag_name().name() == "manifest")
+        {
+            Some(node) => node,
+            None => return Ok(None),
+        };
+        let epub3_cover = manifest.descendants().find(|node| {
             node.is_element()
                 && node.tag_name().name() == "item"
-                && node.attribute("id") == Some(id)
-        })
-    });
-    let Some(href) = cover_item.and_then(|node| node.attribute("href")) else {
+                && node
+                    .attribute("properties")
+                    .is_some_and(|value| value.split_whitespace().any(|part| part == "cover-image"))
+        });
+        let epub2_cover_id = package_doc
+            .descendants()
+            .find(|node| {
+                node.is_element()
+                    && node.tag_name().name() == "meta"
+                    && node.attribute("name") == Some("cover")
+            })
+            .and_then(|node| node.attribute("content"));
+        let cover_item = epub3_cover.or_else(|| {
+            let id = epub2_cover_id?;
+            manifest.descendants().find(|node| {
+                node.is_element()
+                    && node.tag_name().name() == "item"
+                    && node.attribute("id") == Some(id)
+            })
+        });
+        Ok(cover_item
+            .and_then(|node| node.attribute("href"))
+            .map(str::to_owned))
+    })?;
+    let Some(href) = cover_href else {
         return Ok(None);
     };
-    let Some(member_path) = safe_archive_member_path(package_path, href) else {
+    let Some(member_path) = safe_archive_member_path(&package_path, &href) else {
         return Ok(None);
     };
 
@@ -1513,6 +1543,75 @@ mod tests {
         assert_eq!(contents.navigation[0].title, "Chapter One");
         assert_eq!(contents.navigation[0].href, "OPS/chapter.xhtml");
 
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn inspects_epub_navigation_with_doctype_html_entities_and_nested_spans() {
+        use std::io::Write;
+        let path =
+            std::env::temp_dir().join(format!("moonreader-dtd-{}.epub", uuid::Uuid::new_v4()));
+        let file = std::fs::File::create(&path).expect("fixture should be created");
+        let mut archive = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        archive
+            .start_file("META-INF/container.xml", options)
+            .unwrap();
+        archive
+            .write_all(br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#)
+            .unwrap();
+        archive.start_file("OEBPS/content.opf", options).unwrap();
+        archive
+            .write_all(br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Apocalypse Blacksmith</dc:title></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#)
+            .unwrap();
+        archive.start_file("OEBPS/nav.xhtml", options).unwrap();
+        archive
+            .write_all(br#"<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body><nav><ol><li><a href="ch1.xhtml"><span>Chapter&nbsp;1 &mdash; Forge</span></a></li></ol></nav></body></html>"#)
+            .unwrap();
+        archive.start_file("OEBPS/ch1.xhtml", options).unwrap();
+        archive
+            .write_all(br#"<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Ready</p></body></html>"#)
+            .unwrap();
+        archive.finish().unwrap();
+
+        let contents = super::inspect_epub(path.to_string_lossy().into_owned())
+            .expect("EPUB with DOCTYPE and named entities should open cleanly");
+        assert_eq!(contents.title.as_deref(), Some("Apocalypse Blacksmith"));
+        assert_eq!(contents.navigation.len(), 1);
+        assert!(contents.navigation[0].title.contains("Chapter"));
+        assert!(contents.navigation[0].title.contains("Forge"));
+        assert_eq!(contents.navigation[0].href, "OEBPS/ch1.xhtml");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_xml_entity_expansion_declarations_in_epub_navigation() {
+        use std::io::Write;
+        let path =
+            std::env::temp_dir().join(format!("moonreader-xxe-{}.epub", uuid::Uuid::new_v4()));
+        let file = std::fs::File::create(&path).expect("fixture should be created");
+        let mut archive = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        archive
+            .start_file("META-INF/container.xml", options)
+            .unwrap();
+        archive
+            .write_all(br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#)
+            .unwrap();
+        archive.start_file("OEBPS/content.opf", options).unwrap();
+        archive
+            .write_all(br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>XXE</dc:title></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#)
+            .unwrap();
+        archive.start_file("OEBPS/nav.xhtml", options).unwrap();
+        archive
+            .write_all(br#"<!DOCTYPE html [<!ENTITY lol "lol">]><html xmlns="http://www.w3.org/1999/xhtml"><body><a href="ch1.xhtml">&lol;</a></body></html>"#)
+            .unwrap();
+        archive.start_file("OEBPS/ch1.xhtml", options).unwrap();
+        archive.write_all(b"<html><body></body></html>").unwrap();
+        archive.finish().unwrap();
+
+        let err = super::inspect_epub(path.to_string_lossy().into_owned()).unwrap_err();
+        assert!(err.to_string().contains("unsafe XML entity"));
         let _ = std::fs::remove_file(path);
     }
 
