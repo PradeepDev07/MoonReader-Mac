@@ -81,7 +81,11 @@ fn open_database(path: &Path) -> Result<Connection, CoreError> {
         .map_err(|error| CoreError::Storage(error.to_string()))?;
 
     let mut version: i64 = connection
-        .query_row("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", [], |row| row.get(0))
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )
         .map_err(|error| CoreError::Storage(error.to_string()))?;
 
     // Migration 1: core book catalog and security-scoped file access.
@@ -646,9 +650,11 @@ mod tests {
 
     #[test]
     fn upgrades_version_one_database_without_losing_catalog_data() {
-        let path = std::env::temp_dir().join(format!("moonreader-legacy-{}.sqlite", uuid::Uuid::new_v4()));
+        let path =
+            std::env::temp_dir().join(format!("moonreader-legacy-{}.sqlite", uuid::Uuid::new_v4()));
         {
-            let connection = rusqlite::Connection::open(&path).expect("legacy database should open");
+            let connection =
+                rusqlite::Connection::open(&path).expect("legacy database should open");
             connection.execute_batch(
                 "PRAGMA foreign_keys = ON;
                  CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
@@ -675,21 +681,25 @@ mod tests {
         }
 
         let connection = open_database(&path).expect("legacy database should upgrade");
-        let title: String = connection.query_row(
-            "SELECT title FROM books WHERE id = 'existing-book'",
-            [],
-            |row| row.get(0),
-        ).expect("existing book should remain");
-        let bookmark: String = connection.query_row(
-            "SELECT bookmark_data FROM book_access WHERE book_id = 'existing-book'",
-            [],
-            |row| row.get(0),
-        ).expect("existing bookmark should remain");
-        let version: i64 = connection.query_row(
-            "SELECT MAX(version) FROM schema_migrations",
-            [],
-            |row| row.get(0),
-        ).expect("upgraded migration version should be queryable");
+        let title: String = connection
+            .query_row(
+                "SELECT title FROM books WHERE id = 'existing-book'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("existing book should remain");
+        let bookmark: String = connection
+            .query_row(
+                "SELECT bookmark_data FROM book_access WHERE book_id = 'existing-book'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("existing bookmark should remain");
+        let version: i64 = connection
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .expect("upgraded migration version should be queryable");
 
         assert_eq!(title, "Existing Book");
         assert_eq!(bookmark, "bookmark");
