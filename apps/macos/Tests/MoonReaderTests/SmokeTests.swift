@@ -116,4 +116,21 @@ final class SmokeTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
     }
+
+    func testCatalogNetworkGateAndURLValidation() async {
+        XCTAssertThrowsError(try CatalogClient.validateCatalogURL("file:///etc/passwd"))
+        XCTAssertNoThrow(try CatalogClient.validateCatalogURL("http://localhost:8080"))
+
+        do {
+            _ = try await CatalogClient.fetchOPDS(
+                urlString: "https://catalog.example.org/opds",
+                explicitNetworkEnabled: false
+            )
+            XCTFail("Expected networkDisabled error when explicit catalog opt-in is false")
+        } catch let error as CatalogClientError {
+            XCTAssertEqual(error, .networkDisabled)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
 }

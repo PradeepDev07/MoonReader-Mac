@@ -31,6 +31,12 @@ struct RootView: View {
     @State private var readingHistory: [ReadingHistoryEntry] = []
     @State private var readingStats: ReadingStatistics?
     @State private var advancedStats: AdvancedReadingStats?
+    @State private var smartCollections: [SmartCollectionRule] = []
+    @State private var selectedSmartCollection: SmartCollectionRule?
+    @State private var smartCollectionBooks: [BookRecord] = []
+    @State private var isDuplicateSheetPresented = false
+    @State private var isBulkEditPresented = false
+    @State private var isSmartCollectionEditorPresented = false
 
     var body: some View {
         NavigationSplitView {
@@ -47,6 +53,8 @@ struct RootView: View {
                 recentReadingContent
             case .collections:
                 collectionsContent
+            case .catalogs:
+                CatalogBrowserView(onImported: refreshLibrary)
             case .settings:
                 CoreInfoView(info: coreInfo)
             }
@@ -70,6 +78,20 @@ struct RootView: View {
         }
         .sheet(isPresented: $isTagSheetPresented) {
             tagManagementSheet
+        }
+        .sheet(isPresented: $isDuplicateSheetPresented) {
+            DuplicateManagerSheet(onMerged: refreshLibrary)
+        }
+        .sheet(isPresented: $isBulkEditPresented) {
+            BulkEditMetadataSheet(
+                books: displayedBooks,
+                tags: tags,
+                collections: collections,
+                onSaved: refreshLibrary
+            )
+        }
+        .sheet(isPresented: $isSmartCollectionEditorPresented) {
+            SmartCollectionEditorSheet(tags: tags, onCreated: refreshLibrary)
         }
         .sheet(isPresented: $isReaderPresented, onDismiss: refreshLibrary) {
             if let book = selectedBookForReading {
@@ -118,6 +140,14 @@ struct RootView: View {
                         }
                     }
                     .frame(maxWidth: 160)
+                    Button("Duplicates…") {
+                        isDuplicateSheetPresented = true
+                    }
+                    .controlSize(.small)
+                    Button("Bulk Edit…") {
+                        isBulkEditPresented = true
+                    }
+                    .controlSize(.small)
                     Spacer()
                     Text("\(displayedBooks.count) books")
                         .font(.caption)
@@ -369,8 +399,51 @@ struct RootView: View {
                     createCollectionFromInput()
                 }
                 .disabled(newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("New Smart Rule…") {
+                    isSmartCollectionEditorPresented = true
+                }
             }
-            if let selectedCollection {
+            if let selectedSmart = selectedSmartCollection {
+                HStack {
+                    Button {
+                        selectedSmartCollection = nil
+                        smartCollectionBooks = []
+                    } label: {
+                        Label("All Collections", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.borderless)
+                    Spacer()
+                    Button("Delete Smart Rule", role: .destructive) {
+                        try? deleteSmartCollection(collectionId: selectedSmart.id)
+                        selectedSmartCollection = nil
+                        refreshLibrary()
+                    }
+                    .controlSize(.small)
+                }
+                if smartCollectionBooks.isEmpty {
+                    EmptyStateView(
+                        title: "No books match this rule",
+                        systemImage: "sparkles",
+                        message: "Adjust the smart collection criteria or import matching books."
+                    )
+                } else {
+                    List(smartCollectionBooks, id: \.id) { book in
+                        HStack {
+                            Image(systemName: symbol(for: book.format))
+                                .foregroundStyle(.secondary)
+                            Text(book.title).font(.headline)
+                            Spacer()
+                            Text(book.format.displayName).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            selectedBookForReading = book
+                            isReaderPresented = true
+                        }
+                    }
+                    .listStyle(.inset)
+                }
+            } else if let selectedCollection {
                 if collectionBooks.isEmpty {
                     EmptyStateView(
                         title: "This collection is empty",
@@ -402,21 +475,40 @@ struct RootView: View {
                     }
                     .listStyle(.inset)
                 }
-            } else if collections.isEmpty {
+            } else if collections.isEmpty && smartCollections.isEmpty {
                 EmptyStateView(
                     title: "No collections yet",
                     systemImage: "square.grid.2x2",
-                    message: "Create collections to organise your reading library."
+                    message: "Create collections or smart rules to organise your reading library."
                 )
             } else {
-                List(collections, id: \.id) { collection in
-                    Button {
-                        selectedCollection = collection
-                        refreshSelectedCollection()
-                    } label: {
-                        Label(collection.name, systemImage: "folder")
+                List {
+                    if !smartCollections.isEmpty {
+                        Section("Smart Collections") {
+                            ForEach(smartCollections, id: \.id) { rule in
+                                Button {
+                                    selectedSmartCollection = rule
+                                    smartCollectionBooks = (try? evaluateSmartCollection(collectionId: rule.id)) ?? []
+                                } label: {
+                                    Label(rule.name, systemImage: "sparkles")
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
+                    if !collections.isEmpty {
+                        Section("Collections") {
+                            ForEach(collections, id: \.id) { collection in
+                                Button {
+                                    selectedCollection = collection
+                                    refreshSelectedCollection()
+                                } label: {
+                                    Label(collection.name, systemImage: "folder")
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
                 .listStyle(.inset)
             }
@@ -601,6 +693,7 @@ struct RootView: View {
         do {
             books = try listBooks()
             collections = try listCollections()
+            smartCollections = (try? listSmartCollections()) ?? []
             tags = try listTags()
             readingHistory = (try? listRecentReadingHistory(limit: 50)) ?? []
             readingStats = try? getReadingStatistics()
@@ -790,6 +883,7 @@ private struct AdvancedStatsPanel: View {
 private struct CoreInfoView: View {
     let info: AppInfo
     @StateObject private var translationSettings = TranslationSettingsStore()
+    @StateObject private var catalogSettings = CatalogNetworkSettingsStore()
 
     var body: some View {
         Form {
@@ -797,6 +891,16 @@ private struct CoreInfoView: View {
                 LabeledContent("Name", value: info.name)
                 LabeledContent("Version", value: info.version)
                 LabeledContent("Platform", value: info.platform)
+            }
+
+            Section("Online Catalogs (OPDS / Calibre)") {
+                Toggle(
+                    "Allow explicit OPDS and Calibre network requests",
+                    isOn: $catalogSettings.isExplicitNetworkEnabled
+                )
+                Text("Disabled by default. Requests run only when you connect or import a book.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Optional Translation Network") {
@@ -859,6 +963,7 @@ enum NavigationItem: String, CaseIterable {
     case library
     case recent
     case collections
+    case catalogs
     case settings
 
     var title: String {
@@ -866,6 +971,7 @@ enum NavigationItem: String, CaseIterable {
         case .library: "Library"
         case .recent: "Recently Read"
         case .collections: "Collections"
+        case .catalogs: "Online Catalogs"
         case .settings: "Settings"
         }
     }
@@ -875,6 +981,7 @@ enum NavigationItem: String, CaseIterable {
         case .library: "books.vertical"
         case .recent: "clock"
         case .collections: "square.grid.2x2"
+        case .catalogs: "globe"
         case .settings: "gearshape"
         }
     }

@@ -1000,6 +1000,72 @@ public func FfiConverterTypeBookRecord_lift(_ buf: RustBuffer) throws -> BookRec
 }
 
 
+public struct BulkMetadataPatch: Equatable, Hashable {
+    public var bookIds: [String]
+    public var author: String?
+    public var publisher: String?
+    public var addTagIds: [String]
+    public var addCollectionIds: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(bookIds: [String], author: String?, publisher: String?, addTagIds: [String], addCollectionIds: [String]) {
+        self.bookIds = bookIds
+        self.author = author
+        self.publisher = publisher
+        self.addTagIds = addTagIds
+        self.addCollectionIds = addCollectionIds
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension BulkMetadataPatch: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBulkMetadataPatch: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BulkMetadataPatch {
+        return
+            try BulkMetadataPatch(
+                bookIds: FfiConverterSequenceString.read(from: &buf), 
+                author: FfiConverterOptionString.read(from: &buf), 
+                publisher: FfiConverterOptionString.read(from: &buf), 
+                addTagIds: FfiConverterSequenceString.read(from: &buf), 
+                addCollectionIds: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BulkMetadataPatch, into buf: inout [UInt8]) {
+        FfiConverterSequenceString.write(value.bookIds, into: &buf)
+        FfiConverterOptionString.write(value.author, into: &buf)
+        FfiConverterOptionString.write(value.publisher, into: &buf)
+        FfiConverterSequenceString.write(value.addTagIds, into: &buf)
+        FfiConverterSequenceString.write(value.addCollectionIds, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBulkMetadataPatch_lift(_ buf: RustBuffer) throws -> BulkMetadataPatch {
+    return try FfiConverterTypeBulkMetadataPatch.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeBulkMetadataPatch_lower(_ value: BulkMetadataPatch) -> RustBuffer {
+    return FfiConverterTypeBulkMetadataPatch.lower(value)
+}
+
+
 public struct CbzContents: Equatable, Hashable {
     public var title: String
     public var pages: [CbzPage]
@@ -1228,6 +1294,64 @@ public func FfiConverterTypeDailyReadingBucket_lift(_ buf: RustBuffer) throws ->
 #endif
 @Sendable public func FfiConverterTypeDailyReadingBucket_lower(_ value: DailyReadingBucket) -> RustBuffer {
     return FfiConverterTypeDailyReadingBucket.lower(value)
+}
+
+
+public struct DuplicateGroup: Equatable, Hashable {
+    public var groupKey: String
+    public var reason: DuplicateMatchReason
+    public var books: [BookRecord]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(groupKey: String, reason: DuplicateMatchReason, books: [BookRecord]) {
+        self.groupKey = groupKey
+        self.reason = reason
+        self.books = books
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DuplicateGroup: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDuplicateGroup: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DuplicateGroup {
+        return
+            try DuplicateGroup(
+                groupKey: FfiConverterString.read(from: &buf), 
+                reason: FfiConverterTypeDuplicateMatchReason.read(from: &buf), 
+                books: FfiConverterSequenceTypeBookRecord.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DuplicateGroup, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.groupKey, into: &buf)
+        FfiConverterTypeDuplicateMatchReason.write(value.reason, into: &buf)
+        FfiConverterSequenceTypeBookRecord.write(value.books, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDuplicateGroup_lift(_ buf: RustBuffer) throws -> DuplicateGroup {
+    return try FfiConverterTypeDuplicateGroup.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDuplicateGroup_lower(_ value: DuplicateGroup) -> RustBuffer {
+    return FfiConverterTypeDuplicateGroup.lower(value)
 }
 
 
@@ -1665,6 +1789,270 @@ public func FfiConverterTypeNewPdfAnnotation_lift(_ buf: RustBuffer) throws -> N
 #endif
 @Sendable public func FfiConverterTypeNewPdfAnnotation_lower(_ value: NewPdfAnnotation) -> RustBuffer {
     return FfiConverterTypeNewPdfAnnotation.lower(value)
+}
+
+
+public struct NewSmartCollection: Equatable, Hashable {
+    public var name: String
+    public var queryText: String
+    public var formatFilter: BookFormat?
+    public var authorFilter: String?
+    public var tagId: String?
+    public var unreadOnly: Bool
+    public var inProgressOnly: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, queryText: String, formatFilter: BookFormat?, authorFilter: String?, tagId: String?, unreadOnly: Bool, inProgressOnly: Bool) {
+        self.name = name
+        self.queryText = queryText
+        self.formatFilter = formatFilter
+        self.authorFilter = authorFilter
+        self.tagId = tagId
+        self.unreadOnly = unreadOnly
+        self.inProgressOnly = inProgressOnly
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NewSmartCollection: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNewSmartCollection: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NewSmartCollection {
+        return
+            try NewSmartCollection(
+                name: FfiConverterString.read(from: &buf), 
+                queryText: FfiConverterString.read(from: &buf), 
+                formatFilter: FfiConverterOptionTypeBookFormat.read(from: &buf), 
+                authorFilter: FfiConverterOptionString.read(from: &buf), 
+                tagId: FfiConverterOptionString.read(from: &buf), 
+                unreadOnly: FfiConverterBool.read(from: &buf), 
+                inProgressOnly: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NewSmartCollection, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.queryText, into: &buf)
+        FfiConverterOptionTypeBookFormat.write(value.formatFilter, into: &buf)
+        FfiConverterOptionString.write(value.authorFilter, into: &buf)
+        FfiConverterOptionString.write(value.tagId, into: &buf)
+        FfiConverterBool.write(value.unreadOnly, into: &buf)
+        FfiConverterBool.write(value.inProgressOnly, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewSmartCollection_lift(_ buf: RustBuffer) throws -> NewSmartCollection {
+    return try FfiConverterTypeNewSmartCollection.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNewSmartCollection_lower(_ value: NewSmartCollection) -> RustBuffer {
+    return FfiConverterTypeNewSmartCollection.lower(value)
+}
+
+
+public struct OpdsAcquisitionLink: Equatable, Hashable {
+    public var href: String
+    public var mediaType: String
+    public var rel: String
+    public var title: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(href: String, mediaType: String, rel: String, title: String?) {
+        self.href = href
+        self.mediaType = mediaType
+        self.rel = rel
+        self.title = title
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OpdsAcquisitionLink: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOpdsAcquisitionLink: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OpdsAcquisitionLink {
+        return
+            try OpdsAcquisitionLink(
+                href: FfiConverterString.read(from: &buf), 
+                mediaType: FfiConverterString.read(from: &buf), 
+                rel: FfiConverterString.read(from: &buf), 
+                title: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OpdsAcquisitionLink, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.href, into: &buf)
+        FfiConverterString.write(value.mediaType, into: &buf)
+        FfiConverterString.write(value.rel, into: &buf)
+        FfiConverterOptionString.write(value.title, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOpdsAcquisitionLink_lift(_ buf: RustBuffer) throws -> OpdsAcquisitionLink {
+    return try FfiConverterTypeOpdsAcquisitionLink.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOpdsAcquisitionLink_lower(_ value: OpdsAcquisitionLink) -> RustBuffer {
+    return FfiConverterTypeOpdsAcquisitionLink.lower(value)
+}
+
+
+public struct OpdsEntry: Equatable, Hashable {
+    public var id: String
+    public var title: String
+    public var author: String?
+    public var summary: String?
+    public var links: [OpdsAcquisitionLink]
+    public var navigationHref: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, title: String, author: String?, summary: String?, links: [OpdsAcquisitionLink], navigationHref: String?) {
+        self.id = id
+        self.title = title
+        self.author = author
+        self.summary = summary
+        self.links = links
+        self.navigationHref = navigationHref
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OpdsEntry: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOpdsEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OpdsEntry {
+        return
+            try OpdsEntry(
+                id: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                author: FfiConverterOptionString.read(from: &buf), 
+                summary: FfiConverterOptionString.read(from: &buf), 
+                links: FfiConverterSequenceTypeOpdsAcquisitionLink.read(from: &buf), 
+                navigationHref: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OpdsEntry, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.author, into: &buf)
+        FfiConverterOptionString.write(value.summary, into: &buf)
+        FfiConverterSequenceTypeOpdsAcquisitionLink.write(value.links, into: &buf)
+        FfiConverterOptionString.write(value.navigationHref, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOpdsEntry_lift(_ buf: RustBuffer) throws -> OpdsEntry {
+    return try FfiConverterTypeOpdsEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOpdsEntry_lower(_ value: OpdsEntry) -> RustBuffer {
+    return FfiConverterTypeOpdsEntry.lower(value)
+}
+
+
+public struct OpdsFeed: Equatable, Hashable {
+    public var title: String
+    public var entries: [OpdsEntry]
+    public var nextPageUrl: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, entries: [OpdsEntry], nextPageUrl: String?) {
+        self.title = title
+        self.entries = entries
+        self.nextPageUrl = nextPageUrl
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OpdsFeed: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOpdsFeed: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OpdsFeed {
+        return
+            try OpdsFeed(
+                title: FfiConverterString.read(from: &buf), 
+                entries: FfiConverterSequenceTypeOpdsEntry.read(from: &buf), 
+                nextPageUrl: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OpdsFeed, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterSequenceTypeOpdsEntry.write(value.entries, into: &buf)
+        FfiConverterOptionString.write(value.nextPageUrl, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOpdsFeed_lift(_ buf: RustBuffer) throws -> OpdsFeed {
+    return try FfiConverterTypeOpdsFeed.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOpdsFeed_lower(_ value: OpdsFeed) -> RustBuffer {
+    return FfiConverterTypeOpdsFeed.lower(value)
 }
 
 
@@ -2294,6 +2682,88 @@ public func FfiConverterTypeRenderedDocument_lift(_ buf: RustBuffer) throws -> R
 }
 
 
+public struct SmartCollectionRule: Equatable, Hashable {
+    public var id: String
+    public var name: String
+    public var queryText: String
+    public var formatFilter: BookFormat?
+    public var authorFilter: String?
+    public var tagId: String?
+    public var unreadOnly: Bool
+    public var inProgressOnly: Bool
+    public var createdAt: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, queryText: String, formatFilter: BookFormat?, authorFilter: String?, tagId: String?, unreadOnly: Bool, inProgressOnly: Bool, createdAt: Int64) {
+        self.id = id
+        self.name = name
+        self.queryText = queryText
+        self.formatFilter = formatFilter
+        self.authorFilter = authorFilter
+        self.tagId = tagId
+        self.unreadOnly = unreadOnly
+        self.inProgressOnly = inProgressOnly
+        self.createdAt = createdAt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SmartCollectionRule: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSmartCollectionRule: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SmartCollectionRule {
+        return
+            try SmartCollectionRule(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                queryText: FfiConverterString.read(from: &buf), 
+                formatFilter: FfiConverterOptionTypeBookFormat.read(from: &buf), 
+                authorFilter: FfiConverterOptionString.read(from: &buf), 
+                tagId: FfiConverterOptionString.read(from: &buf), 
+                unreadOnly: FfiConverterBool.read(from: &buf), 
+                inProgressOnly: FfiConverterBool.read(from: &buf), 
+                createdAt: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SmartCollectionRule, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.queryText, into: &buf)
+        FfiConverterOptionTypeBookFormat.write(value.formatFilter, into: &buf)
+        FfiConverterOptionString.write(value.authorFilter, into: &buf)
+        FfiConverterOptionString.write(value.tagId, into: &buf)
+        FfiConverterBool.write(value.unreadOnly, into: &buf)
+        FfiConverterBool.write(value.inProgressOnly, into: &buf)
+        FfiConverterInt64.write(value.createdAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSmartCollectionRule_lift(_ buf: RustBuffer) throws -> SmartCollectionRule {
+    return try FfiConverterTypeSmartCollectionRule.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSmartCollectionRule_lower(_ value: SmartCollectionRule) -> RustBuffer {
+    return FfiConverterTypeSmartCollectionRule.lower(value)
+}
+
+
 /**
  * A reusable label that can be attached to books.
  */
@@ -2583,6 +3053,79 @@ public func FfiConverterTypeCoreError_lift(_ buf: RustBuffer) throws -> CoreErro
 @Sendable public func FfiConverterTypeCoreError_lower(_ value: CoreError) -> RustBuffer {
     return FfiConverterTypeCoreError.lower(value)
 }
+
+
+
+public enum DuplicateMatchReason: Equatable, Hashable {
+    
+    case exactHash
+    case titleAndAuthor
+    case titleAndSimilarSize
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DuplicateMatchReason: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDuplicateMatchReason: FfiConverterRustBuffer {
+    typealias SwiftType = DuplicateMatchReason
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DuplicateMatchReason {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .exactHash
+        
+        case 2: return .titleAndAuthor
+        
+        case 3: return .titleAndSimilarSize
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: DuplicateMatchReason, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .exactHash:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .titleAndAuthor:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .titleAndSimilarSize:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDuplicateMatchReason_lift(_ buf: RustBuffer) throws -> DuplicateMatchReason {
+    return try FfiConverterTypeDuplicateMatchReason.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDuplicateMatchReason_lower(_ value: DuplicateMatchReason) -> RustBuffer {
+    return FfiConverterTypeDuplicateMatchReason.lower(value)
+}
+
 
 
 
@@ -2905,6 +3448,55 @@ fileprivate struct FfiConverterOptionTypeReadingPosition: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeBookFormat: FfiConverterRustBuffer {
+    typealias SwiftType = BookFormat?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeBookFormat.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeBookFormat.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]
+
+    public static func write(_ value: [String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterString.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [String]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeBookRecord: FfiConverterRustBuffer {
     typealias SwiftType = [BookRecord]
 
@@ -3005,6 +3597,31 @@ fileprivate struct FfiConverterSequenceTypeDailyReadingBucket: FfiConverterRustB
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeDuplicateGroup: FfiConverterRustBuffer {
+    typealias SwiftType = [DuplicateGroup]
+
+    public static func write(_ value: [DuplicateGroup], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDuplicateGroup.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DuplicateGroup] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DuplicateGroup]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDuplicateGroup.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeEpubNavigationItem: FfiConverterRustBuffer {
     typealias SwiftType = [EpubNavigationItem]
 
@@ -3097,6 +3714,56 @@ fileprivate struct FfiConverterSequenceTypeFormatReadingBreakdown: FfiConverterR
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFormatReadingBreakdown.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeOpdsAcquisitionLink: FfiConverterRustBuffer {
+    typealias SwiftType = [OpdsAcquisitionLink]
+
+    public static func write(_ value: [OpdsAcquisitionLink], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeOpdsAcquisitionLink.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [OpdsAcquisitionLink] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [OpdsAcquisitionLink]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeOpdsAcquisitionLink.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeOpdsEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [OpdsEntry]
+
+    public static func write(_ value: [OpdsEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeOpdsEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [OpdsEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [OpdsEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeOpdsEntry.read(from: &buf))
         }
         return seq
     }
@@ -3247,6 +3914,31 @@ fileprivate struct FfiConverterSequenceTypeReadingHistoryEntry: FfiConverterRust
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeReadingHistoryEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSmartCollectionRule: FfiConverterRustBuffer {
+    typealias SwiftType = [SmartCollectionRule]
+
+    public static func write(_ value: [SmartCollectionRule], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSmartCollectionRule.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SmartCollectionRule] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SmartCollectionRule]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSmartCollectionRule.read(from: &buf))
         }
         return seq
     }
@@ -3530,6 +4222,84 @@ public func updateBookMetadata(bookId: String, title: String?, author: String?, 
     )
 }
 }
+public func bulkUpdateBooks(patch: BulkMetadataPatch)throws  -> UInt32  {
+    return try  FfiConverterUInt32.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_bulk_update_books(
+        FfiConverterTypeBulkMetadataPatch_lower(patch),uniffiCallStatus
+    )
+})
+}
+public func createSmartCollection(input: NewSmartCollection)throws  -> SmartCollectionRule  {
+    return try  FfiConverterTypeSmartCollectionRule_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_create_smart_collection(
+        FfiConverterTypeNewSmartCollection_lower(input),uniffiCallStatus
+    )
+})
+}
+public func deleteSmartCollection(collectionId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_delete_smart_collection(
+        FfiConverterString.lower(collectionId),uniffiCallStatus
+    )
+}
+}
+public func evaluateSmartCollection(collectionId: String)throws  -> [BookRecord]  {
+    return try  FfiConverterSequenceTypeBookRecord.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_evaluate_smart_collection(
+        FfiConverterString.lower(collectionId),uniffiCallStatus
+    )
+})
+}
+public func findDuplicateGroups()throws  -> [DuplicateGroup]  {
+    return try  FfiConverterSequenceTypeDuplicateGroup.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_find_duplicate_groups(uniffiCallStatus
+    )
+})
+}
+public func listSmartCollections()throws  -> [SmartCollectionRule]  {
+    return try  FfiConverterSequenceTypeSmartCollectionRule.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_list_smart_collections(uniffiCallStatus
+    )
+})
+}
+public func mergeDuplicateBooks(primaryBookId: String, duplicateBookIds: [String])throws  -> BookRecord  {
+    return try  FfiConverterTypeBookRecord_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_merge_duplicate_books(
+        FfiConverterString.lower(primaryBookId),
+        FfiConverterSequenceString.lower(duplicateBookIds),uniffiCallStatus
+    )
+})
+}
+/**
+ * Parse a Calibre Content Server `/ajax/books` or `/ajax/search` JSON map into `OpdsEntry` records.
+ */
+public func parseCalibreBooksJson(json: String, baseUrl: String)throws  -> [OpdsEntry]  {
+    return try  FfiConverterSequenceTypeOpdsEntry.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_parse_calibre_books_json(
+        FfiConverterString.lower(json),
+        FfiConverterString.lower(baseUrl),uniffiCallStatus
+    )
+})
+}
+/**
+ * Parse an OPDS 1.x Atom XML catalog or acquisition feed safely.
+ */
+public func parseOpdsFeed(xml: String, baseUrl: String)throws  -> OpdsFeed  {
+    return try  FfiConverterTypeOpdsFeed_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_parse_opds_feed(
+        FfiConverterString.lower(xml),
+        FfiConverterString.lower(baseUrl),uniffiCallStatus
+    )
+})
+}
 public func deletePdfAnnotation(annotationId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_moonreader_core_fn_func_delete_pdf_annotation(
@@ -3808,6 +4578,33 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moonreader_core_checksum_func_update_book_metadata() != 23689) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_bulk_update_books() != 14585) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_create_smart_collection() != 15837) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_delete_smart_collection() != 7202) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_evaluate_smart_collection() != 30719) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_find_duplicate_groups() != 31792) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_list_smart_collections() != 35450) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_merge_duplicate_books() != 4924) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_parse_calibre_books_json() != 34205) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_parse_opds_feed() != 16817) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moonreader_core_checksum_func_delete_pdf_annotation() != 48928) {

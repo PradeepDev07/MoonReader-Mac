@@ -53,17 +53,17 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] CBR, MOBI, AZW3 and DjVu feasibility/license review (documented in docs/FORMATS.md; Rust and Swift CI passed)
 
 ## 0.7 Reading tools
-- [~] macOS text-to-speech (AVSpeechSynthesizer chunked reader with pause/resume, rate, and voice selection; Swift build passed, CI pending)
-- [~] Offline dictionary (CoreServices DCSCopyTextDefinition lookup integrated across EPUB, PDF, and Document readers; Swift build passed, CI pending)
-- [~] Translation adapter (optional; network use must be explicit) (opt-in TranslationAdapter gated by Settings toggle and explicit user action; Swift build passed, CI pending)
-- [~] Advanced reading statistics (14-day activity buckets, session averages/longest, format breakdown in SQLite and UI; Rust tests and Swift build passed, CI pending)
+- [x] macOS text-to-speech (AVSpeechSynthesizer chunked reader with pause/resume, rate, and voice selection; Rust and Swift CI passed)
+- [x] Offline dictionary (CoreServices DCSCopyTextDefinition lookup integrated across EPUB, PDF, and Document readers; Rust and Swift CI passed)
+- [x] Translation adapter (optional; network use must be explicit) (opt-in TranslationAdapter gated by Settings toggle and explicit user action; Rust and Swift CI passed)
+- [x] Advanced reading statistics (14-day activity buckets, session averages/longest, format breakdown in SQLite and UI; Rust and Swift CI passed)
 
 ## 0.8 Library tools
-- [ ] Duplicate detection improvements and merge UI
-- [ ] Bulk metadata editing
-- [ ] Smart collections
-- [ ] OPDS catalog support (explicit network access)
-- [ ] Calibre content-server support (explicit network access)
+- [~] Duplicate detection improvements and merge UI (exact BLAKE3, normalized title+author, title+size groups and transactional merge UI; Rust tests and Swift build passed, CI pending)
+- [~] Bulk metadata editing (atomic multi-book author/publisher/tag/collection batch editor; Rust tests and Swift build passed, CI pending)
+- [~] Smart collections (SQLite v8 rule-based smart collections evaluated across format/author/query/tag/reading state; Rust tests and Swift build passed, CI pending)
+- [~] OPDS catalog support (explicit network access) (Atom XML parser + opt-in CatalogBrowserView with download & import; Rust tests and Swift build passed, CI pending)
+- [~] Calibre content-server support (explicit network access) (Calibre /ajax/books JSON parser + opt-in CatalogBrowserView; Rust tests and Swift build passed, CI pending)
 
 ## 0.9 Reliability
 - [ ] Backup and restore

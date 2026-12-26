@@ -24,7 +24,7 @@ pub enum BookFormat {
 }
 
 impl BookFormat {
-    fn as_str(&self) -> &'static str {
+    pub(crate) fn as_str(&self) -> &'static str {
         match self {
             Self::Epub => "epub",
             Self::Pdf => "pdf",
@@ -368,6 +368,37 @@ pub(crate) fn open_database(path: &Path) -> Result<Connection, CoreError> {
             .map_err(|error| CoreError::Storage(error.to_string()))?;
     }
 
+    // Migration 8: rule-based smart collections.
+    if version < 8 {
+        let transaction = connection
+            .transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS smart_collections (
+                     id TEXT PRIMARY KEY NOT NULL,
+                     name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                     query_text TEXT NOT NULL DEFAULT '',
+                     format_filter TEXT,
+                     author_filter TEXT,
+                     tag_id TEXT REFERENCES tags(id) ON DELETE SET NULL,
+                     unread_only INTEGER NOT NULL DEFAULT 0,
+                     in_progress_only INTEGER NOT NULL DEFAULT 0,
+                     created_at INTEGER NOT NULL
+                 );",
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (8, ?1)",
+                [unix_timestamp()],
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        transaction
+            .commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+    }
+
     Ok(connection)
 }
 
@@ -446,7 +477,7 @@ pub(crate) fn record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookR
     })
 }
 
-const BOOK_COLUMNS: &str = "id, title, format, file_path, file_size, content_hash, imported_at, author, publisher, description, cover_path";
+pub(crate) const BOOK_COLUMNS: &str = "id, title, format, file_path, file_size, content_hash, imported_at, author, publisher, description, cover_path";
 
 /// Read a small XML member from an EPUB without allowing unbounded decompression.
 fn read_epub_xml<R: Read + Seek>(
@@ -1630,7 +1661,7 @@ mod tests {
                 row.get(0)
             })
             .expect("migration version should be queryable");
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }
@@ -1690,7 +1721,7 @@ mod tests {
 
         assert_eq!(title, "Existing Book");
         assert_eq!(bookmark, "bookmark");
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
         drop(connection);
         let _ = std::fs::remove_file(path);
     }

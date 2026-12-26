@@ -11,6 +11,7 @@ pub mod epub;
 pub mod error;
 pub mod formats;
 pub mod library;
+pub mod library_tools;
 pub mod pdf_annotations;
 pub mod reader;
 
@@ -27,6 +28,13 @@ pub use library::{
     get_bookmark, inspect_epub, list_books_in_collection, list_collections, list_tags,
     list_tags_for_book, remove_book_from_collection, remove_tag_from_book, store_bookmark,
     update_book_metadata,
+};
+pub use library_tools::{
+    BulkMetadataPatch, DuplicateGroup, DuplicateMatchReason, NewSmartCollection,
+    OpdsAcquisitionLink, OpdsEntry, OpdsFeed, SmartCollectionRule, bulk_update_books,
+    create_smart_collection, delete_smart_collection, evaluate_smart_collection,
+    find_duplicate_groups, list_smart_collections, merge_duplicate_books, parse_calibre_books_json,
+    parse_opds_feed,
 };
 pub use pdf_annotations::{
     NewPdfAnnotation, PdfAnnotationExportFormat, PdfAnnotationKind, PdfAnnotationRecord,
