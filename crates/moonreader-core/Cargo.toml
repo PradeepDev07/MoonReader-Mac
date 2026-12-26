@@ -16,6 +16,8 @@ thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 serde = { version = "1", features = ["derive"] }
 uniffi = { version = "0.33.0", features = ["cli"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+blake3 = "1"
 
 [lints]
 workspace = true
