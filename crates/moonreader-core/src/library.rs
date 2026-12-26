@@ -396,8 +396,14 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         .and_then(|node| node.attribute("full-path"))
         .ok_or_else(|| CoreError::Document("EPUB package document is missing".to_owned()))?
         .to_owned();
-    if safe_archive_member_path("META-INF/container.xml", &package_path).is_none()
+    if package_path.is_empty()
         || package_path.starts_with('/')
+        || package_path.contains('\\\\')
+        || package_path.contains(':')
+        || package_path.contains('%')
+        || package_path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
     {
         return Err(CoreError::Document("unsafe EPUB package path".to_owned()));
     }
