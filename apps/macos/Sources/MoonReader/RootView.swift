@@ -101,10 +101,10 @@ struct RootView: View {
                 } else {
                     List(displayedBooks, id: \.id) { book in
                         HStack(spacing: 12) {
-                            Image(systemName: symbol(for: book.format))
-                                .font(.system(size: 26))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 40)
+                            BookCoverView(
+                                path: book.coverPath,
+                                fallbackSymbol: symbol(for: book.format)
+                            )
 
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(book.title)
@@ -458,6 +458,30 @@ private extension BookFormat {
         case .markdown: "Markdown"
         case .html: "HTML"
         }
+    }
+}
+
+private struct BookCoverView: View {
+    let path: String?
+    let fallbackSymbol: String
+
+    var body: some View {
+        Group {
+            if let path, let image = NSImage(contentsOfFile: path) {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: fallbackSymbol)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(.secondary)
+                    .padding(8)
+            }
+        }
+        .frame(width: 40, height: 56)
+        .background(.quaternary)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
     }
 }
 
