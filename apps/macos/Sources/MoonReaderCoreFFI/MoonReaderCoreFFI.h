@@ -259,6 +259,21 @@ RustBuffer uniffi_moonreader_core_fn_func_inspect_epub_archive(RustBuffer file_p
 RustBuffer uniffi_moonreader_core_fn_func_read_epub_resource(RustBuffer file_path, RustBuffer member_path, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_FN_FUNC_INSPECT_CBZ
+#define UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_FN_FUNC_INSPECT_CBZ
+RustBuffer uniffi_moonreader_core_fn_func_inspect_cbz(RustBuffer file_path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_FN_FUNC_READ_CBZ_PAGE
+#define UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_FN_FUNC_READ_CBZ_PAGE
+RustBuffer uniffi_moonreader_core_fn_func_read_cbz_page(RustBuffer file_path, RustBuffer member_path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_FN_FUNC_RENDER_DOCUMENT_HTML
+#define UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_FN_FUNC_RENDER_DOCUMENT_HTML
+RustBuffer uniffi_moonreader_core_fn_func_render_document_html(RustBuffer file_path, RustBuffer format, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_FN_FUNC_ADD_BOOK_TO_COLLECTION
 #define UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_FN_FUNC_ADD_BOOK_TO_COLLECTION
 void uniffi_moonreader_core_fn_func_add_book_to_collection(RustBuffer book_id, RustBuffer collection_id, RustCallStatus *_Nonnull out_status
@@ -708,6 +723,24 @@ uint16_t uniffi_moonreader_core_checksum_func_inspect_epub_archive(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_CHECKSUM_FUNC_READ_EPUB_RESOURCE
 #define UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_CHECKSUM_FUNC_READ_EPUB_RESOURCE
 uint16_t uniffi_moonreader_core_checksum_func_read_epub_resource(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_CHECKSUM_FUNC_INSPECT_CBZ
+#define UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_CHECKSUM_FUNC_INSPECT_CBZ
+uint16_t uniffi_moonreader_core_checksum_func_inspect_cbz(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_CHECKSUM_FUNC_READ_CBZ_PAGE
+#define UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_CHECKSUM_FUNC_READ_CBZ_PAGE
+uint16_t uniffi_moonreader_core_checksum_func_read_cbz_page(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_CHECKSUM_FUNC_RENDER_DOCUMENT_HTML
+#define UNIFFI_FFIDEF_UNIFFI_MOONREADER_CORE_CHECKSUM_FUNC_RENDER_DOCUMENT_HTML
+uint16_t uniffi_moonreader_core_checksum_func_render_document_html(void
     
 );
 #endif

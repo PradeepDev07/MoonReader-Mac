@@ -83,4 +83,17 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(rect?.width ?? 0, 34, accuracy: 0.001)
         XCTAssertEqual(rect?.height ?? 0, 39, accuracy: 0.001)
     }
+
+    func testAdditionalFormatDisplayNamesAndCBZSpreadLogic() {
+        XCTAssertEqual(BookFormat.cbz.displayName, "CBZ")
+        XCTAssertEqual(BookFormat.fb2.displayName, "FB2")
+        XCTAssertEqual(BookFormat.rtf.displayName, "RTF")
+        XCTAssertEqual(BookFormat.docx.displayName, "DOCX")
+        XCTAssertEqual(BookFormat.odt.displayName, "ODT")
+
+        XCTAssertEqual(CBZSpreadHelper.pageIndices(currentIndex: 0, twoPageMode: true, totalPages: 5), [0, 1])
+        XCTAssertEqual(CBZSpreadHelper.pageIndices(currentIndex: 4, twoPageMode: true, totalPages: 5), [4])
+        XCTAssertEqual(CBZSpreadHelper.step(from: 0, delta: 1, twoPageMode: true, totalPages: 5), 2)
+        XCTAssertEqual(CBZSpreadHelper.step(from: 2, delta: -1, twoPageMode: true, totalPages: 5), 0)
+    }
 }

@@ -934,6 +934,118 @@ public func FfiConverterTypeBookRecord_lift(_ buf: RustBuffer) throws -> BookRec
 }
 
 
+public struct CbzContents: Equatable, Hashable {
+    public var title: String
+    public var pages: [CbzPage]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, pages: [CbzPage]) {
+        self.title = title
+        self.pages = pages
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CbzContents: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCbzContents: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CbzContents {
+        return
+            try CbzContents(
+                title: FfiConverterString.read(from: &buf), 
+                pages: FfiConverterSequenceTypeCbzPage.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CbzContents, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterSequenceTypeCbzPage.write(value.pages, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCbzContents_lift(_ buf: RustBuffer) throws -> CbzContents {
+    return try FfiConverterTypeCbzContents.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCbzContents_lower(_ value: CbzContents) -> RustBuffer {
+    return FfiConverterTypeCbzContents.lower(value)
+}
+
+
+public struct CbzPage: Equatable, Hashable {
+    public var index: UInt32
+    public var memberPath: String
+    public var mediaType: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(index: UInt32, memberPath: String, mediaType: String) {
+        self.index = index
+        self.memberPath = memberPath
+        self.mediaType = mediaType
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CbzPage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCbzPage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CbzPage {
+        return
+            try CbzPage(
+                index: FfiConverterUInt32.read(from: &buf), 
+                memberPath: FfiConverterString.read(from: &buf), 
+                mediaType: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CbzPage, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.index, into: &buf)
+        FfiConverterString.write(value.memberPath, into: &buf)
+        FfiConverterString.write(value.mediaType, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCbzPage_lift(_ buf: RustBuffer) throws -> CbzPage {
+    return try FfiConverterTypeCbzPage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCbzPage_lower(_ value: CbzPage) -> RustBuffer {
+    return FfiConverterTypeCbzPage.lower(value)
+}
+
+
 /**
  * A user-created bookshelf collection.
  */
@@ -1938,6 +2050,68 @@ public func FfiConverterTypeReadingStatistics_lift(_ buf: RustBuffer) throws -> 
 }
 
 
+public struct RenderedDocument: Equatable, Hashable {
+    public var title: String?
+    public var author: String?
+    public var htmlBody: String
+    public var sections: [EpubNavigationItem]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String?, author: String?, htmlBody: String, sections: [EpubNavigationItem]) {
+        self.title = title
+        self.author = author
+        self.htmlBody = htmlBody
+        self.sections = sections
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RenderedDocument: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRenderedDocument: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RenderedDocument {
+        return
+            try RenderedDocument(
+                title: FfiConverterOptionString.read(from: &buf), 
+                author: FfiConverterOptionString.read(from: &buf), 
+                htmlBody: FfiConverterString.read(from: &buf), 
+                sections: FfiConverterSequenceTypeEpubNavigationItem.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RenderedDocument, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.author, into: &buf)
+        FfiConverterString.write(value.htmlBody, into: &buf)
+        FfiConverterSequenceTypeEpubNavigationItem.write(value.sections, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRenderedDocument_lift(_ buf: RustBuffer) throws -> RenderedDocument {
+    return try FfiConverterTypeRenderedDocument.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeRenderedDocument_lower(_ value: RenderedDocument) -> RustBuffer {
+    return FfiConverterTypeRenderedDocument.lower(value)
+}
+
+
 /**
  * A reusable label that can be attached to books.
  */
@@ -2007,6 +2181,11 @@ public enum BookFormat: Equatable, Hashable {
     case text
     case markdown
     case html
+    case cbz
+    case fb2
+    case rtf
+    case docx
+    case odt
 
 
 
@@ -2038,6 +2217,16 @@ public struct FfiConverterTypeBookFormat: FfiConverterRustBuffer {
         
         case 5: return .html
         
+        case 6: return .cbz
+        
+        case 7: return .fb2
+        
+        case 8: return .rtf
+        
+        case 9: return .docx
+        
+        case 10: return .odt
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -2064,6 +2253,26 @@ public struct FfiConverterTypeBookFormat: FfiConverterRustBuffer {
         
         case .html:
             writeInt(&buf, Int32(5))
+        
+        
+        case .cbz:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .fb2:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .rtf:
+            writeInt(&buf, Int32(8))
+        
+        
+        case .docx:
+            writeInt(&buf, Int32(9))
+        
+        
+        case .odt:
+            writeInt(&buf, Int32(10))
         
         }
     }
@@ -2539,6 +2748,31 @@ fileprivate struct FfiConverterSequenceTypeBookRecord: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCbzPage: FfiConverterRustBuffer {
+    typealias SwiftType = [CbzPage]
+
+    public static func write(_ value: [CbzPage], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCbzPage.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CbzPage] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CbzPage]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCbzPage.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeCollectionRecord: FfiConverterRustBuffer {
     typealias SwiftType = [CollectionRecord]
 
@@ -2840,6 +3074,41 @@ public func readEpubResource(filePath: String, memberPath: String)throws  -> Epu
     uniffi_moonreader_core_fn_func_read_epub_resource(
         FfiConverterString.lower(filePath),
         FfiConverterString.lower(memberPath),uniffiCallStatus
+    )
+})
+}
+/**
+ * Inspect a CBZ comic archive safely and return naturally ordered image pages.
+ */
+public func inspectCbz(filePath: String)throws  -> CbzContents  {
+    return try  FfiConverterTypeCbzContents_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_inspect_cbz(
+        FfiConverterString.lower(filePath),uniffiCallStatus
+    )
+})
+}
+/**
+ * Read a single bounded image page from a CBZ archive without extracting to disk.
+ */
+public func readCbzPage(filePath: String, memberPath: String)throws  -> EpubResource  {
+    return try  FfiConverterTypeEpubResource_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_read_cbz_page(
+        FfiConverterString.lower(filePath),
+        FfiConverterString.lower(memberPath),uniffiCallStatus
+    )
+})
+}
+/**
+ * Render a reflowable document (TXT, Markdown, HTML, FB2, RTF, DOCX, ODT) to safe HTML.
+ */
+public func renderDocumentHtml(filePath: String, format: BookFormat)throws  -> RenderedDocument  {
+    return try  FfiConverterTypeRenderedDocument_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_moonreader_core_fn_func_render_document_html(
+        FfiConverterString.lower(filePath),
+        FfiConverterTypeBookFormat_lower(format),uniffiCallStatus
     )
 })
 }
@@ -3237,6 +3506,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moonreader_core_checksum_func_read_epub_resource() != 24860) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_inspect_cbz() != 1655) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_read_cbz_page() != 21602) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_moonreader_core_checksum_func_render_document_html() != 53104) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moonreader_core_checksum_func_add_book_to_collection() != 54083) {

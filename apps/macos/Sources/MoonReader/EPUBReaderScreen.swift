@@ -1314,7 +1314,7 @@ private struct EPUBWebView: NSViewRepresentable {
     }
 }
 
-private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     private weak var delegate: WKScriptMessageHandler?
 
     init(delegate: WKScriptMessageHandler) {

@@ -78,8 +78,10 @@ struct RootView: View {
                         EPUBReaderScreen(book: book)
                     case .pdf:
                         PDFReaderScreen(book: book)
-                    case .text, .markdown, .html:
-                        EmptyStateView(title: "Reader coming soon", systemImage: "doc.text")
+                    case .cbz:
+                        CBZReaderScreen(book: book)
+                    case .text, .markdown, .html, .fb2, .rtf, .docx, .odt:
+                        DocumentReaderScreen(book: book)
                     }
                 }
             }
@@ -110,7 +112,7 @@ struct RootView: View {
                     .frame(maxWidth: 190)
                     Picker("Format", selection: $formatFilter) {
                         Text("All Formats").tag("All Formats")
-                        ForEach(["EPUB", "PDF", "TXT", "Markdown", "HTML"], id: \.self) { format in
+                        ForEach(["EPUB", "PDF", "TXT", "Markdown", "HTML", "CBZ", "FB2", "RTF", "DOCX", "ODT"], id: \.self) { format in
                             Text(format).tag(format)
                         }
                     }
@@ -147,17 +149,13 @@ struct RootView: View {
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) {
-                            if book.format == .epub || book.format == .pdf {
-                                selectedBookForReading = book
-                                isReaderPresented = true
-                            }
+                            selectedBookForReading = book
+                            isReaderPresented = true
                         }
                         .contextMenu {
-                            if book.format == .epub || book.format == .pdf {
-                                Button("Read") {
-                                    selectedBookForReading = book
-                                    isReaderPresented = true
-                                }
+                            Button("Read") {
+                                selectedBookForReading = book
+                                isReaderPresented = true
                             }
                             Menu("Add to Collection") {
                                 if collections.isEmpty {
@@ -243,14 +241,12 @@ struct RootView: View {
                             }
                         }
                         Spacer()
-                        if entry.book.format == .epub || entry.book.format == .pdf {
-                            Button("Continue") {
-                                selectedBookForReading = entry.book
-                                isReaderPresented = true
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                        Button("Continue") {
+                            selectedBookForReading = entry.book
+                            isReaderPresented = true
                         }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
                     }
                     .padding(.vertical, 4)
                 }
@@ -487,10 +483,12 @@ struct RootView: View {
         guard !isImporting else { return }
         let panel = NSOpenPanel()
         panel.title = "Import Books"
-        panel.message = "Choose EPUB, PDF, text, Markdown or HTML files."
+        panel.message = "Choose EPUB, PDF, CBZ, FB2, RTF, DOCX, ODT, TXT, Markdown or HTML files."
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = ["epub", "pdf", "txt", "md", "markdown", "html", "htm"]
+        panel.allowedContentTypes = [
+            "epub", "pdf", "txt", "md", "markdown", "html", "htm", "cbz", "fb2", "rtf", "docx", "odt"
+        ]
             .compactMap { UTType(filenameExtension: $0, conformingTo: .item) }
 
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
@@ -660,12 +658,13 @@ struct RootView: View {
         switch format {
         case .epub: "book"
         case .pdf: "doc.richtext"
-        case .text, .markdown, .html: "doc.text"
+        case .cbz: "photo.on.rectangle"
+        case .text, .markdown, .html, .fb2, .rtf, .docx, .odt: "doc.text"
         }
     }
 }
 
-private extension BookFormat {
+extension BookFormat {
     var displayName: String {
         switch self {
         case .epub: "EPUB"
@@ -673,6 +672,11 @@ private extension BookFormat {
         case .text: "TXT"
         case .markdown: "Markdown"
         case .html: "HTML"
+        case .cbz: "CBZ"
+        case .fb2: "FB2"
+        case .rtf: "RTF"
+        case .docx: "DOCX"
+        case .odt: "ODT"
         }
     }
 }

@@ -9,6 +9,7 @@ pub mod app_info;
 pub mod archive;
 pub mod epub;
 pub mod error;
+pub mod formats;
 pub mod library;
 pub mod pdf_annotations;
 pub mod reader;
@@ -17,6 +18,9 @@ pub use app_info::AppInfo;
 pub use archive::{ArchiveSummary, inspect_epub_archive};
 pub use epub::{EpubResource, read_epub_resource};
 pub use error::CoreError;
+pub use formats::{
+    CbzContents, CbzPage, RenderedDocument, inspect_cbz, read_cbz_page, render_document_html,
+};
 pub use library::{
     BookFormat, BookRecord, CollectionRecord, EpubContents, EpubNavigationItem, EpubSpineItem,
     TagRecord, add_book_to_collection, add_tag_to_book, create_collection, create_tag,

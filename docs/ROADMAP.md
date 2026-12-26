@@ -39,18 +39,18 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] Reading history and statistics (SQLite v6 reading_sessions, Recently Read list, progress tracking, daily streak and reading time stats; Rust and Swift CI passed)
 
 ## 0.5 PDF
-- [~] PDFKit viewer (PDFView, thumbnail sidebar, outline tree, zoom and continuous/single/two-up modes; Swift build passed, CI pending)
-- [~] Search and selection (PDFDocument search with selection highlights and page navigation; Swift build passed, CI pending)
-- [~] Highlights, notes and underlines (selection highlights, underlines, page/selection notes stored in SQLite v7; Rust tests and Swift build passed, CI pending)
-- [~] Handwriting/markup (AppKit ink overlay capturing strokes into PDFAnnotation ink and SQLite; Rust tests and Swift build passed, CI pending)
-- [~] Annotation persistence and export tests (Markdown and JSON export/import round-trip tests in Rust + annotated PDF copy save; Rust tests passed, CI pending)
+- [x] PDFKit viewer (PDFView, thumbnail sidebar, outline tree, zoom and continuous/single/two-up modes; Rust and Swift CI passed)
+- [x] Search and selection (PDFDocument search with selection highlights and page navigation; Rust and Swift CI passed)
+- [x] Highlights, notes and underlines (selection highlights, underlines, page/selection notes stored in SQLite v7; Rust and Swift CI passed)
+- [x] Handwriting/markup (AppKit ink overlay capturing strokes into PDFAnnotation ink and SQLite; Rust and Swift CI passed)
+- [x] Annotation persistence and export tests (Markdown and JSON export/import round-trip tests in Rust + annotated PDF copy save; Rust and Swift CI passed)
 
 ## 0.6 Additional formats
-- [ ] TXT, HTML and Markdown rendering
-- [ ] CBZ
-- [ ] FB2
-- [ ] RTF, DOCX and ODT
-- [ ] CBR, MOBI, AZW3 and DjVu feasibility/license review
+- [~] TXT, HTML and Markdown rendering (bounded UTF-8/UTF-16 decoding, sanitized HTML, Markdown-to-HTML with TOC and DocumentReaderScreen; Rust tests and Swift build passed, CI pending)
+- [~] CBZ (bounded ZIP validation, natural page sorting, on-demand page streaming and CBZReaderScreen; Rust tests and Swift build passed, CI pending)
+- [~] FB2 (roxmltree parser with embedded image data URIs, author/title metadata and section TOC; Rust tests and Swift build passed, CI pending)
+- [~] RTF, DOCX and ODT (pure-Rust RTF parser and ZIP/XML WordprocessingML & OpenDocument renderers; Rust tests and Swift build passed, CI pending)
+- [~] CBR, MOBI, AZW3 and DjVu feasibility/license review (documented in docs/FORMATS.md; CI pending)
 
 ## 0.7 Reading tools
 - [ ] macOS text-to-speech

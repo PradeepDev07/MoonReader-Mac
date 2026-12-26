@@ -16,6 +16,11 @@ pub enum BookFormat {
     Text,
     Markdown,
     Html,
+    Cbz,
+    Fb2,
+    Rtf,
+    Docx,
+    Odt,
 }
 
 impl BookFormat {
@@ -26,6 +31,11 @@ impl BookFormat {
             Self::Text => "txt",
             Self::Markdown => "md",
             Self::Html => "html",
+            Self::Cbz => "cbz",
+            Self::Fb2 => "fb2",
+            Self::Rtf => "rtf",
+            Self::Docx => "docx",
+            Self::Odt => "odt",
         }
     }
 
@@ -36,6 +46,11 @@ impl BookFormat {
             "txt" => Ok(Self::Text),
             "md" => Ok(Self::Markdown),
             "html" => Ok(Self::Html),
+            "cbz" => Ok(Self::Cbz),
+            "fb2" => Ok(Self::Fb2),
+            "rtf" => Ok(Self::Rtf),
+            "docx" => Ok(Self::Docx),
+            "odt" => Ok(Self::Odt),
             other => Err(CoreError::Storage(format!(
                 "unknown stored format: {other}"
             ))),
@@ -381,6 +396,29 @@ fn identify_format(path: &Path, header: &[u8]) -> Result<BookFormat, CoreError> 
         "epub" => Err(CoreError::Document(
             "file does not look like an EPUB ZIP archive".to_owned(),
         )),
+        "cbz" if header.starts_with(b"PK\x03\x04") || header.starts_with(b"PK\x05\x06") => {
+            Ok(BookFormat::Cbz)
+        }
+        "cbz" => Err(CoreError::Document(
+            "file does not look like a CBZ ZIP archive".to_owned(),
+        )),
+        "docx" if header.starts_with(b"PK\x03\x04") || header.starts_with(b"PK\x05\x06") => {
+            Ok(BookFormat::Docx)
+        }
+        "docx" => Err(CoreError::Document(
+            "file does not look like a DOCX ZIP archive".to_owned(),
+        )),
+        "odt" if header.starts_with(b"PK\x03\x04") || header.starts_with(b"PK\x05\x06") => {
+            Ok(BookFormat::Odt)
+        }
+        "odt" => Err(CoreError::Document(
+            "file does not look like an ODT ZIP archive".to_owned(),
+        )),
+        "rtf" if header.starts_with(b"{\\rtf") => Ok(BookFormat::Rtf),
+        "rtf" => Err(CoreError::Document(
+            "file does not have a valid RTF header".to_owned(),
+        )),
+        "fb2" => Ok(BookFormat::Fb2),
         "txt" => Ok(BookFormat::Text),
         "md" | "markdown" => Ok(BookFormat::Markdown),
         "html" | "htm" => Ok(BookFormat::Html),
@@ -918,7 +956,13 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
         inspect_zip_file(&path, ArchiveLimits::default())?;
         extract_epub_metadata(&path)?
     } else {
-        ExtractedMetadata::default()
+        let summary = crate::formats::extract_document_metadata(&path, &format)?;
+        ExtractedMetadata {
+            title: summary.title,
+            author: summary.author,
+            publisher: None,
+            description: summary.description,
+        }
     };
     let title = extracted_metadata.title.clone().unwrap_or(filename_title);
     let size = metadata.len();
@@ -1551,6 +1595,28 @@ mod tests {
             identify_format(Path::new("notes.md"), b"# Notes"),
             Ok(BookFormat::Markdown)
         );
+        assert_eq!(
+            identify_format(Path::new("issue.cbz"), b"PK\x03\x04"),
+            Ok(BookFormat::Cbz)
+        );
+        assert_eq!(
+            identify_format(Path::new("story.fb2"), b"<?xml"),
+            Ok(BookFormat::Fb2)
+        );
+        assert_eq!(
+            identify_format(Path::new("letter.rtf"), b"{\\rtf1"),
+            Ok(BookFormat::Rtf)
+        );
+        assert_eq!(
+            identify_format(Path::new("doc.docx"), b"PK\x03\x04"),
+            Ok(BookFormat::Docx)
+        );
+        assert_eq!(
+            identify_format(Path::new("doc.odt"), b"PK\x03\x04"),
+            Ok(BookFormat::Odt)
+        );
+        assert!(identify_format(Path::new("broken.rtf"), b"plain").is_err());
+        assert!(identify_format(Path::new("broken.cbz"), b"Rar!").is_err());
         assert!(identify_format(Path::new("archive.exe"), b"MZ").is_err());
         assert!(identify_format(Path::new("broken.pdf"), b"not-pdf").is_err());
     }
