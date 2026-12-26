@@ -570,7 +570,8 @@ pub fn list_books_in_collection(collection_id: String) -> Result<Vec<BookRecord>
     let connection = open_database(&database_path()?)?;
     let mut statement = connection
         .prepare(
-            "SELECT b.id, b.title, b.format, b.file_path, b.file_size, b.content_hash, b.imported_at
+            "SELECT b.id, b.title, b.format, b.file_path, b.file_size, b.content_hash, b.imported_at,
+                    b.author, b.publisher, b.description
              FROM books b
              INNER JOIN book_collections bc ON bc.book_id = b.id
              WHERE bc.collection_id = ?1
