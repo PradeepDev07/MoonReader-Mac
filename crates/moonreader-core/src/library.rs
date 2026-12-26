@@ -398,7 +398,7 @@ pub fn inspect_epub(file_path: String) -> Result<EpubContents, CoreError> {
         .to_owned();
     if package_path.is_empty()
         || package_path.starts_with('/')
-        || package_path.contains('\\\\')
+        || package_path.contains('\\')
         || package_path.contains(':')
         || package_path.contains('%')
         || package_path
