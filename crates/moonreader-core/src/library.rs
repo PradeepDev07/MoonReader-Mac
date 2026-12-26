@@ -256,7 +256,7 @@ fn read_epub_xml<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     name: &str,
 ) -> Result<String, CoreError> {
-    let mut entry = archive
+    let entry = archive
         .by_name(name)
         .map_err(|error| CoreError::Document(format!("invalid EPUB member {name}: {error}")))?;
     if entry.size() > 2 * 1024 * 1024 {
@@ -368,12 +368,12 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
         .filter(|value| !value.trim().is_empty())
         .unwrap_or("Untitled")
         .to_owned();
-    let metadata = if format == BookFormat::Epub {
+    let extracted_metadata = if format == BookFormat::Epub {
         extract_epub_metadata(&path)?
     } else {
         ExtractedMetadata::default()
     };
-    let title = metadata.title.clone().unwrap_or(filename_title);
+    let title = extracted_metadata.title.clone().unwrap_or(filename_title);
     let size = metadata.len();
     let imported_at = unix_timestamp();
 
@@ -406,9 +406,9 @@ pub fn import_book(file_path: String) -> Result<BookRecord, CoreError> {
                 size as i64,
                 content_hash,
                 imported_at,
-                metadata.author,
-                metadata.publisher,
-                metadata.description
+                extracted_metadata.author,
+                extracted_metadata.publisher,
+                extracted_metadata.description
             ],
         )
         .map_err(|error| CoreError::Storage(error.to_string()))?;
