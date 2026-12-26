@@ -264,7 +264,9 @@ pub fn list_books() -> Result<Vec<BookRecord>, CoreError> {
 #[uniffi::export]
 pub fn store_bookmark(book_id: String, bookmark_data: String) -> Result<(), CoreError> {
     if bookmark_data.trim().is_empty() {
-        return Err(CoreError::InvalidInput("bookmark data cannot be empty".to_owned()));
+        return Err(CoreError::InvalidInput(
+            "bookmark data cannot be empty".to_owned(),
+        ));
     }
     let connection = open_database(&database_path()?)?;
     let changed = connection
