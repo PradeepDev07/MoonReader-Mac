@@ -12,7 +12,7 @@ struct MoonReaderSheetContainer<Content: View, Footer: View>: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: MoonReaderSpacing.xxs) {
                 Text(title)
-                    .font(MoonReaderTypography.screenTitle)
+                    .font(MoonReaderTypography.sheetTitle)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(MoonReaderTypography.captionMeta)

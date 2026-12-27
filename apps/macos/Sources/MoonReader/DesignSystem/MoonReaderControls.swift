@@ -11,8 +11,11 @@ struct ToolbarIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .medium))
-                .frame(minWidth: MoonReaderMetrics.controlMinHitSize, minHeight: MoonReaderMetrics.controlMinHitSize)
+                .font(MoonReaderTypography.toolbarControl)
+                .frame(
+                    minWidth: MoonReaderMetrics.controlMinHitSize,
+                    minHeight: MoonReaderMetrics.controlMinHitSize
+                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -54,10 +57,10 @@ struct ToolbarPillButton: View {
             HStack(spacing: MoonReaderSpacing.xxs) {
                 if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(MoonReaderTypography.captionMeta.weight(.medium))
                 }
                 Text(title)
-                    .font(.subheadline.weight(.medium))
+                    .font(MoonReaderTypography.toolbarControl)
                     .lineLimit(1)
             }
             .padding(.horizontal, MoonReaderSpacing.sm)
@@ -68,11 +71,47 @@ struct ToolbarPillButton: View {
         .foregroundStyle(isActive ? Color.accentColor : Color.primary)
         .background(
             RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerSmall)
-                .fill(isActive ? MoonReaderColors.selectedFill : MoonReaderColors.subtleFill.opacity(0.6))
+                .fill(isActive ? MoonReaderColors.selectedFill : MoonReaderColors.subtleFill)
         )
         .fixedSize(horizontal: true, vertical: false)
         .help(helpText ?? title)
         .accessibilityLabel(title)
+    }
+}
+
+struct ReaderBackButton: View {
+    @Environment(\.moonReaderStandaloneWindow) private var isStandaloneWindow
+    let isCompact: Bool
+    let action: () -> Void
+
+    private var labelTitle: String {
+        isStandaloneWindow ? "Close" : "Library"
+    }
+
+    private var symbolName: String {
+        isStandaloneWindow ? "xmark" : "chevron.left"
+    }
+
+    private var tooltip: String {
+        isStandaloneWindow ? "Close Reader Window (Esc)" : "Back to Library (Esc)"
+    }
+
+    var body: some View {
+        if isCompact {
+            ToolbarIconButton(
+                title: labelTitle,
+                systemImage: symbolName,
+                helpText: tooltip,
+                action: action
+            )
+        } else {
+            ToolbarPillButton(
+                labelTitle,
+                systemImage: symbolName,
+                helpText: tooltip,
+                action: action
+            )
+        }
     }
 }
 
@@ -82,25 +121,25 @@ struct ReaderToolbarBar<Leading: View, Center: View, Trailing: View>: View {
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: MoonReaderSpacing.md) {
+        HStack(spacing: MoonReaderSpacing.sm) {
             HStack(spacing: MoonReaderSpacing.xs) {
                 leading()
             }
-            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
 
-            Spacer(minLength: MoonReaderSpacing.sm)
+            Spacer(minLength: MoonReaderSpacing.xs)
 
             HStack(spacing: MoonReaderSpacing.xs) {
                 center()
             }
-            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(2)
 
-            Spacer(minLength: MoonReaderSpacing.sm)
+            Spacer(minLength: MoonReaderSpacing.xs)
 
             HStack(spacing: MoonReaderSpacing.xs) {
                 trailing()
             }
-            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
         }
         .padding(.horizontal, MoonReaderSpacing.lg)
         .padding(.vertical, MoonReaderSpacing.xs)
@@ -168,5 +207,32 @@ struct SidebarNavRow: View {
                     .background(Capsule().fill(MoonReaderColors.badgeSurface))
             }
         }
+    }
+}
+
+extension View {
+    /// Applies native macOS 26 Liquid Glass to genuinely floating control clusters
+    /// with a clean Material fallback on macOS 13–25.
+    @ViewBuilder
+    func moonReaderFloatingChrome(cornerRadius: CGFloat = MoonReaderMetrics.cornerLarge) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+        } else {
+            self
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .stroke(MoonReaderColors.hairlineBorder, lineWidth: 0.75)
+                )
+        }
+        #else
+        self
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .stroke(MoonReaderColors.hairlineBorder, lineWidth: 0.75)
+            )
+        #endif
     }
 }

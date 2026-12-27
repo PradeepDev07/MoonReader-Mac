@@ -1,6 +1,5 @@
 import AppKit
 import MoonReaderCore
-import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -25,15 +24,16 @@ struct ReaderWorkspaceSwitchView: View {
 
     var body: some View {
         Group {
-            switch book.format {
-            case .epub:
+            if book.format == .epub {
                 EPUBReaderScreen(book: book, onBackToLibrary: onBackToLibrary)
-            case .pdf:
-                PDFReaderScreen(book: book, onBackToLibrary: onBackToLibrary)
-            case .cbz:
-                CBZReaderScreen(book: book, onBackToLibrary: onBackToLibrary)
-            case .text, .markdown, .html, .fb2, .rtf, .docx, .odt:
-                DocumentReaderScreen(book: book, onBackToLibrary: onBackToLibrary)
+            } else {
+                MoonReaderErrorState(
+                    title: "EPUB Format Required",
+                    message: "MoonReader Mac focuses exclusively on EPUB books. Your original file on disk has not been modified.",
+                    systemImage: "book.closed",
+                    retryTitle: "Back to Library",
+                    retryAction: onBackToLibrary
+                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -50,20 +50,20 @@ struct RootView: View {
     @State private var coreInfo = appInfo()
     @State private var books: [BookRecord] = []
     @State private var collections: [CollectionRecord] = []
+    @State private var collectionBookCounts: [String: Int] = [:]
     @State private var tags: [TagRecord] = []
     @State private var newTagName = ""
     @State private var tagManagerTarget: TagManagerTarget?
     @State private var selectedBookTagIDs: Set<String> = []
     @State private var collectionBooks: [BookRecord] = []
     @State private var selectedCollection: CollectionRecord?
-    @State private var newCollectionName = ""
-    @State private var scopedURLs: [String: URL] = [:]
     @State private var errorMessage: String?
 
     @State private var searchText = ""
     @State private var sortOption: LibrarySortOption = .recentlyAdded
-    @State private var formatFilter = "All Formats"
+    @State private var statusFilter: LibraryStatusFilter = .all
     @State private var selectedBookID: String?
+    @State private var legacyHiddenBooksCount = 0
 
     @State private var isImporting = false
     @State private var importCompleted = 0
@@ -72,9 +72,12 @@ struct RootView: View {
     @State private var importCancellation: ImportCancellation?
 
     @State private var readingHistory: [ReadingHistoryEntry] = []
+    @State private var hydratedProgressByBookID: [String: Double] = [:]
+    @State private var hydrationGeneration = UUID()
     @State private var readingStats: ReadingStatistics?
     @State private var advancedStats: AdvancedReadingStats?
     @State private var smartCollections: [SmartCollectionRule] = []
+    @State private var smartCollectionCounts: [String: Int] = [:]
     @State private var selectedSmartCollection: SmartCollectionRule?
     @State private var smartCollectionBooks: [BookRecord] = []
 
@@ -82,6 +85,8 @@ struct RootView: View {
     @State private var isBulkEditPresented = false
     @State private var isSmartCollectionEditorPresented = false
     @State private var pendingRemovalBook: BookRecord?
+
+    private let collectionOverlay = UserCollectionOverlayStore.shared
 
     private var preferredAppearance: AppAppearancePreference {
         AppAppearancePreference(rawValue: appAppearanceRaw) ?? .system
@@ -94,8 +99,16 @@ struct RootView: View {
         )
     }
 
+    private var activeNav: NavigationItem {
+        selection ?? .library
+    }
+
+    private var visibleCollections: [CollectionRecord] {
+        collectionOverlay.visibleCollections(from: collections)
+    }
+
     private var progressByBookID: [String: Double] {
-        var map: [String: Double] = [:]
+        var map = hydratedProgressByBookID
         for entry in readingHistory {
             map[entry.book.id] = entry.progressFraction
         }
@@ -103,7 +116,24 @@ struct RootView: View {
     }
 
     private var finishedCount: Int {
-        readingHistory.filter { $0.progressFraction >= 0.99 }.count
+        let fromStats = Int(readingStats?.booksCompleted ?? 0)
+        let fromHydrated = readingHistory.filter {
+            MoonReaderFormatters.isFinished(progressFraction: progressByBookID[$0.book.id] ?? $0.progressFraction)
+        }.count
+        return max(fromStats, fromHydrated)
+    }
+
+    private var showsViewModeToggle: Bool {
+        switch activeNav {
+        case .library, .recent, .finished:
+            return true
+        case .collections:
+            return selectedCollection != nil
+        case .smartCollections:
+            return selectedSmartCollection != nil
+        case .catalogs, .statistics, .settings:
+            return false
+        }
     }
 
     var body: some View {
@@ -118,6 +148,25 @@ struct RootView: View {
         }
         .preferredColorScheme(preferredAppearance.preferredColorScheme)
         .onAppear(perform: refreshLibrary)
+        .onReceive(NotificationCenter.default.publisher(for: .moonReaderImportBooksRequested)) { _ in
+            if route == .library && !isImporting {
+                importBooks()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .moonReaderOpenSelectedRequested)) { _ in
+            if route == .library,
+               let selectedBookID,
+               let book = books.first(where: { $0.id == selectedBookID }) {
+                openBook(book)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .moonReaderLibraryDidMutate)) { _ in
+            refreshLibrary()
+        }
+        .onChange(of: selection) { _ in
+            selectedBookID = nil
+            searchText = ""
+        }
         .moonReaderErrorAlert(title: "Library Error", message: $errorMessage)
         .sheet(item: $tagManagerTarget) { target in
             TagManagerSheet(
@@ -136,12 +185,16 @@ struct RootView: View {
             BulkEditMetadataSheet(
                 books: books,
                 tags: tags,
-                collections: collections,
+                collections: visibleCollections,
                 onSaved: refreshLibrary
             )
         }
         .sheet(isPresented: $isSmartCollectionEditorPresented) {
-            SmartCollectionEditorSheet(tags: tags, onCreated: refreshLibrary)
+            SmartCollectionEditorSheet(
+                tags: tags,
+                existingNames: smartCollections.map(\.name),
+                onCreated: refreshLibrary
+            )
         }
         .confirmationDialog(
             "Remove Book from Library?",
@@ -170,19 +223,25 @@ struct RootView: View {
         }
     }
 
+    @ViewBuilder
     private var libraryWorkspace: some View {
-        NavigationSplitView {
+        let split = NavigationSplitView {
             sidebarList
         } detail: {
             detailContent
         }
-        .searchable(
-            text: $searchText,
-            placement: .toolbar,
-            prompt: "Search books or authors"
-        )
         .toolbar {
             libraryToolbarItems
+        }
+
+        if activeNav.supportsSearch {
+            split.searchable(
+                text: $searchText,
+                placement: .toolbar,
+                prompt: activeNav.searchPrompt
+            )
+        } else {
+            split
         }
     }
 
@@ -200,7 +259,7 @@ struct RootView: View {
             }
 
             Section {
-                SidebarNavRow(title: NavigationItem.collections.title, systemImage: NavigationItem.collections.symbol, count: collections.count)
+                SidebarNavRow(title: NavigationItem.collections.title, systemImage: NavigationItem.collections.symbol, count: visibleCollections.count)
                     .tag(NavigationItem.collections)
                 SidebarNavRow(title: NavigationItem.smartCollections.title, systemImage: NavigationItem.smartCollections.symbol, count: smartCollections.count)
                     .tag(NavigationItem.smartCollections)
@@ -218,10 +277,15 @@ struct RootView: View {
             Section {
                 SidebarNavRow(title: NavigationItem.statistics.title, systemImage: NavigationItem.statistics.symbol)
                     .tag(NavigationItem.statistics)
+            } header: {
+                SidebarSectionHeader(title: "Insights")
+            }
+
+            Section {
                 SidebarNavRow(title: NavigationItem.settings.title, systemImage: NavigationItem.settings.symbol)
                     .tag(NavigationItem.settings)
             } header: {
-                SidebarSectionHeader(title: "System")
+                SidebarSectionHeader(title: "Preferences")
             }
         }
         .listStyle(.sidebar)
@@ -230,7 +294,7 @@ struct RootView: View {
 
     @ViewBuilder
     private var detailContent: some View {
-        switch selection ?? .library {
+        switch activeNav {
         case .library:
             AllBooksView(
                 books: books,
@@ -238,7 +302,7 @@ struct RootView: View {
                 progressByBookID: progressByBookID,
                 searchText: $searchText,
                 sortOption: $sortOption,
-                formatFilter: $formatFilter,
+                statusFilter: $statusFilter,
                 viewMode: viewModeBinding,
                 selectedBookID: $selectedBookID,
                 onImport: importBooks,
@@ -251,25 +315,47 @@ struct RootView: View {
         case .recent:
             RecentlyReadView(
                 entries: readingHistory,
+                collections: collections,
+                progressByBookID: progressByBookID,
+                searchText: $searchText,
+                viewMode: viewModeBinding,
                 selectedBookID: $selectedBookID,
-                onOpenBook: openBook
+                onOpenBook: openBook,
+                onOpenInNewWindow: openInNewWindow,
+                onAddToCollection: add,
+                onManageTags: openTagManager,
+                onRemoveBook: { book in pendingRemovalBook = book },
+                onBrowseLibrary: { selection = .library }
             )
         case .finished:
             FinishedBooksView(
                 entries: readingHistory,
+                collections: collections,
+                progressByBookID: progressByBookID,
+                searchText: $searchText,
+                viewMode: viewModeBinding,
                 selectedBookID: $selectedBookID,
                 onOpenBook: openBook,
+                onOpenInNewWindow: openInNewWindow,
+                onAddToCollection: add,
+                onManageTags: openTagManager,
+                onRemoveBook: { book in pendingRemovalBook = book },
                 onBrowseLibrary: { selection = .library }
             )
         case .collections:
             UserCollectionsView(
                 collections: collections,
+                collectionOverlay: collectionOverlay,
+                collectionBookCounts: collectionBookCounts,
                 progressByBookID: progressByBookID,
                 selectedCollection: $selectedCollection,
                 collectionBooks: collectionBooks,
-                newCollectionName: $newCollectionName,
+                searchText: $searchText,
+                viewMode: viewModeBinding,
                 selectedBookID: $selectedBookID,
-                onCreateCollection: createCollectionFromInput,
+                onCreateCollection: createCollection(named:),
+                onRenameCollection: renameCollection(_:to:),
+                onDeleteCollection: deleteCollection(_:),
                 onSelectCollection: { col in
                     selectedCollection = col
                     refreshSelectedCollection()
@@ -279,19 +365,28 @@ struct RootView: View {
                     collectionBooks = []
                 },
                 onOpenBook: openBook,
-                onRemoveFromCollection: removeFromCollection
+                onOpenInNewWindow: openInNewWindow,
+                onAddToCollection: add,
+                onRemoveFromCollection: removeFromCollection,
+                onManageTags: openTagManager,
+                onRemoveBook: { book in pendingRemovalBook = book }
             )
         case .smartCollections:
             SmartCollectionsView(
                 smartCollections: smartCollections,
+                smartCollectionCounts: smartCollectionCounts,
+                collections: collections,
                 progressByBookID: progressByBookID,
                 selectedRule: $selectedSmartCollection,
                 matchingBooks: smartCollectionBooks,
+                searchText: $searchText,
+                viewMode: viewModeBinding,
                 selectedBookID: $selectedBookID,
                 onNewRule: { isSmartCollectionEditorPresented = true },
                 onSelectRule: { rule in
                     selectedSmartCollection = rule
-                    smartCollectionBooks = (try? evaluateSmartCollection(collectionId: rule.id)) ?? []
+                    smartCollectionBooks = ((try? evaluateSmartCollection(collectionId: rule.id)) ?? [])
+                        .filter { $0.format == .epub }
                 },
                 onDeleteRule: { rule in
                     try? deleteSmartCollection(collectionId: rule.id)
@@ -305,20 +400,33 @@ struct RootView: View {
                     selectedSmartCollection = nil
                     smartCollectionBooks = []
                 },
-                onOpenBook: openBook
+                onOpenBook: openBook,
+                onOpenInNewWindow: openInNewWindow,
+                onAddToCollection: add,
+                onManageTags: openTagManager,
+                onRemoveBook: { book in pendingRemovalBook = book }
             )
         case .catalogs:
             CatalogBrowserView(onImported: refreshLibrary)
         case .statistics:
-            ReadingStatisticsView(summary: readingStats, advanced: advancedStats)
+            ReadingStatisticsView(
+                totalBooksCount: books.count,
+                finishedBooksCount: finishedCount,
+                summary: readingStats,
+                advanced: advancedStats
+            )
         case .settings:
-            SettingsView(info: coreInfo, onLibraryMutated: refreshLibrary)
+            SettingsView(
+                info: coreInfo,
+                legacyHiddenBooksCount: legacyHiddenBooksCount,
+                onLibraryMutated: refreshLibrary
+            )
         }
     }
 
     @ToolbarContentBuilder
     private var libraryToolbarItems: some ToolbarContent {
-        if (selection ?? .library) == .library {
+        if showsViewModeToggle {
             ToolbarItem(placement: .automatic) {
                 Picker("View Mode", selection: viewModeBinding) {
                     ForEach(LibraryViewMode.allCases) { mode in
@@ -328,7 +436,9 @@ struct RootView: View {
                 .pickerStyle(.segmented)
                 .help("Switch between Grid and List views")
             }
+        }
 
+        if activeNav == .library {
             ToolbarItem(placement: .automatic) {
                 Menu {
                     Picker("Sort By", selection: $sortOption) {
@@ -337,10 +447,9 @@ struct RootView: View {
                         }
                     }
                     Divider()
-                    Picker("Format", selection: $formatFilter) {
-                        Text("All Formats").tag("All Formats")
-                        ForEach(["EPUB", "PDF", "TXT", "Markdown", "HTML", "CBZ", "FB2", "RTF", "DOCX", "ODT"], id: \.self) { fmt in
-                            Text(fmt).tag(fmt)
+                    Picker("Reading Status", selection: $statusFilter) {
+                        ForEach(LibraryStatusFilter.allCases) { status in
+                            Text(status.rawValue).tag(status)
                         }
                     }
                 } label: {
@@ -376,12 +485,13 @@ struct RootView: View {
             }
         }
 
-        ToolbarItem(placement: .primaryAction) {
-            Button(action: importBooks) {
-                Label("Import", systemImage: "plus")
+        if activeNav.showsImportButton {
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: importBooks) {
+                    Label("Import", systemImage: "plus")
+                }
+                .help("Import books into library (⌘I)")
             }
-            .keyboardShortcut("i", modifiers: [.command])
-            .help("Import books into library (⌘I)")
         }
     }
 
@@ -405,6 +515,7 @@ struct RootView: View {
 
     private func openBook(_ book: BookRecord) {
         selectedBookID = book.id
+        _ = SecurityScopedBookmarkStore.shared.ensureAccess(for: book)
         route = .reader(
             ReaderSession(
                 id: "\(book.id)-\(UUID().uuidString)",
@@ -415,6 +526,7 @@ struct RootView: View {
 
     private func openInNewWindow(_ book: BookRecord) {
         selectedBookID = book.id
+        _ = SecurityScopedBookmarkStore.shared.ensureAccess(for: book)
         openWindow(id: "reader-window", value: book.id)
     }
 
@@ -429,7 +541,7 @@ struct RootView: View {
             selectedBookTagIDs = Set(try listTagsForBook(bookId: book.id).map(\.id))
             tagManagerTarget = TagManagerTarget(id: book.id, book: book)
         } catch {
-            errorMessage = "Could not load tags: \(error.localizedDescription)"
+            errorMessage = "Could not load tags: \(MoonReaderErrorFormatter.message(for: error))"
         }
     }
 
@@ -443,7 +555,7 @@ struct RootView: View {
                 selectedBookTagIDs.remove(tag.id)
             }
         } catch {
-            errorMessage = "Could not update book tags: \(error.localizedDescription)"
+            errorMessage = "Could not update book tags: \(MoonReaderErrorFormatter.message(for: error))"
         }
     }
 
@@ -455,41 +567,89 @@ struct RootView: View {
             newTagName = ""
             tags = try listTags()
         } catch {
-            errorMessage = "Could not create tag: \(error.localizedDescription)"
+            errorMessage = "Could not create tag: \(MoonReaderErrorFormatter.message(for: error))"
         }
     }
 
     private func add(_ book: BookRecord, to collection: CollectionRecord) {
         do {
             try addBookToCollection(bookId: book.id, collectionId: collection.id)
+            collectionBookCounts[collection.id] = (try? listBooksInCollection(collectionId: collection.id).filter { $0.format == .epub }.count) ?? collectionBookCounts[collection.id]
             if selectedCollection?.id == collection.id {
                 refreshSelectedCollection()
             }
         } catch {
-            errorMessage = "Could not add book to collection: \(error.localizedDescription)"
+            errorMessage = "Could not add book to collection: \(MoonReaderErrorFormatter.message(for: error))"
         }
     }
 
     private func removeFromCollection(_ book: BookRecord, from collection: CollectionRecord) {
         do {
             try removeBookFromCollection(bookId: book.id, collectionId: collection.id)
+            collectionBookCounts[collection.id] = (try? listBooksInCollection(collectionId: collection.id).filter { $0.format == .epub }.count) ?? collectionBookCounts[collection.id]
             refreshSelectedCollection()
         } catch {
-            errorMessage = "Could not remove book from collection: \(error.localizedDescription)"
+            errorMessage = "Could not remove book from collection: \(MoonReaderErrorFormatter.message(for: error))"
         }
     }
 
-    private func createCollectionFromInput() {
-        let name = newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+    private func createCollection(named rawName: String) -> String? {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return "Enter a collection name." }
+
+        if visibleCollections.contains(where: { collectionOverlay.displayName(for: $0).caseInsensitiveCompare(name) == .orderedSame }) {
+            return "A collection named “\(name)” already exists."
+        }
+
+        // Reuse a previously deleted empty collection row if its SQLite name matches.
+        if let hiddenMatch = collections.first(where: {
+            collectionOverlay.hiddenIDs.contains($0.id) && $0.name.caseInsensitiveCompare(name) == .orderedSame
+        }) {
+            collectionOverlay.unhide(collectionID: hiddenMatch.id, displayName: name)
+            refreshLibrary()
+            selectedCollection = hiddenMatch
+            refreshSelectedCollection()
+            return nil
+        }
+
         do {
-            let created = try createCollection(name: name)
-            newCollectionName = ""
+            let created = try MoonReaderCore.createCollection(name: name)
             collections = try listCollections()
             selectedCollection = created
             refreshSelectedCollection()
+            return nil
         } catch {
-            errorMessage = "Could not create collection: \(error.localizedDescription)"
+            return MoonReaderErrorFormatter.message(for: error)
+        }
+    }
+
+    private func renameCollection(_ collection: CollectionRecord, to rawName: String) -> String? {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return "Enter a collection name." }
+        if visibleCollections.contains(where: {
+            $0.id != collection.id && collectionOverlay.displayName(for: $0).caseInsensitiveCompare(name) == .orderedSame
+        }) {
+            return "Another collection is already named “\(name)”."
+        }
+        collectionOverlay.rename(collectionID: collection.id, to: name)
+        refreshLibrary()
+        return nil
+    }
+
+    private func deleteCollection(_ collection: CollectionRecord) {
+        do {
+            let members = try listBooksInCollection(collectionId: collection.id)
+            for member in members {
+                try removeBookFromCollection(bookId: member.id, collectionId: collection.id)
+            }
+            collectionOverlay.hide(collectionID: collection.id)
+            if selectedCollection?.id == collection.id {
+                selectedCollection = nil
+                collectionBooks = []
+            }
+            refreshLibrary()
+        } catch {
+            errorMessage = MoonReaderErrorFormatter.message(for: error)
         }
     }
 
@@ -500,8 +660,9 @@ struct RootView: View {
         }
         do {
             collectionBooks = try listBooksInCollection(collectionId: selectedCollection.id)
+                .filter { $0.format == .epub }
         } catch {
-            errorMessage = "Could not load collection: \(error.localizedDescription)"
+            errorMessage = "Could not load collection: \(MoonReaderErrorFormatter.message(for: error))"
         }
     }
 
@@ -509,14 +670,8 @@ struct RootView: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
-        var contentTypes: [UTType] = [.epub, .pdf, .plainText, .html]
-        for ext in ["md", "markdown", "cbz", "fb2", "rtf", "docx", "odt"] {
-            if let ut = UTType(filenameExtension: ext) {
-                contentTypes.append(ut)
-            }
-        }
-        panel.allowedContentTypes = contentTypes
-        panel.message = "Choose EPUB, PDF, CBZ, FB2, RTF, DOCX, ODT, TXT, Markdown or HTML files to import."
+        panel.allowedContentTypes = [.epub]
+        panel.message = "Choose EPUB books (.epub) to import."
         guard panel.runModal() == .OK else { return }
 
         let urls = panel.urls
@@ -560,21 +715,6 @@ struct RootView: View {
 
                 do {
                     let book = try importBook(filePath: url.path)
-                    if book.format == .pdf, let document = PDFDocument(url: url),
-                       let attributes = document.documentAttributes {
-                        let title = attributes[PDFDocumentAttribute.titleAttribute] as? String
-                        let author = attributes[PDFDocumentAttribute.authorAttribute] as? String
-                        let description = attributes[PDFDocumentAttribute.subjectAttribute] as? String
-                        if title != nil || author != nil || description != nil {
-                            try updateBookMetadata(
-                                bookId: book.id,
-                                title: title,
-                                author: author,
-                                publisher: nil,
-                                description: description
-                            )
-                        }
-                    }
                     let bookmark = try url.bookmarkData(
                         options: [.withSecurityScope],
                         includingResourceValuesForKeys: nil,
@@ -585,7 +725,7 @@ struct RootView: View {
                         bookmarkData: bookmark.base64EncodedString()
                     )
                 } catch {
-                    failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                    failures.append("\(url.lastPathComponent): \(MoonReaderErrorFormatter.message(for: error))")
                 }
 
                 completed += 1
@@ -617,71 +757,104 @@ struct RootView: View {
 
     private func refreshLibrary() {
         do {
-            books = try listBooks()
+            let allBooks = try listBooks()
+            let epubBooks = allBooks.filter { $0.format == .epub }
+            books = epubBooks
+            legacyHiddenBooksCount = max(0, allBooks.count - epubBooks.count)
             collections = try listCollections()
             smartCollections = (try? listSmartCollections()) ?? []
             tags = try listTags()
-            readingHistory = (try? listRecentReadingHistory(limit: 50)) ?? []
+            readingHistory = ((try? listRecentReadingHistory(limit: 200)) ?? [])
+                .filter { $0.book.format == .epub }
             readingStats = try? getReadingStatistics()
             advancedStats = try? getAdvancedReadingStatistics()
+
+            var colCounts: [String: Int] = [:]
+            for col in visibleCollections {
+                colCounts[col.id] = (try? listBooksInCollection(collectionId: col.id).filter { $0.format == .epub }.count) ?? 0
+            }
+            collectionBookCounts = colCounts
+
+            var smartCounts: [String: Int] = [:]
+            for rule in smartCollections {
+                smartCounts[rule.id] = (try? evaluateSmartCollection(collectionId: rule.id).filter { $0.format == .epub }.count) ?? 0
+            }
+            smartCollectionCounts = smartCounts
+
             restoreSecurityScopedAccess(for: books)
             refreshSelectedCollection()
             if let rule = selectedSmartCollection {
-                smartCollectionBooks = (try? evaluateSmartCollection(collectionId: rule.id)) ?? []
+                smartCollectionBooks = ((try? evaluateSmartCollection(collectionId: rule.id)) ?? [])
+                    .filter { $0.format == .epub }
             }
+            hydrateRemainingReadingProgress(books: books, initialHistory: readingHistory)
         } catch {
-            errorMessage = String(describing: error)
+            errorMessage = MoonReaderErrorFormatter.message(for: error)
+        }
+    }
+
+    /// Hydrates progress and extra reading-history entries for any books beyond
+    /// Rust's 200-row `list_recent_reading_history` page without capping the library.
+    private func hydrateRemainingReadingProgress(books: [BookRecord], initialHistory: [ReadingHistoryEntry]) {
+        let knownIDs = Set(initialHistory.map(\.book.id))
+        let remaining = books.filter { !knownIDs.contains($0.id) }
+        guard !remaining.isEmpty else {
+            hydratedProgressByBookID = [:]
+            return
+        }
+
+        let generation = UUID()
+        hydrationGeneration = generation
+        DispatchQueue.global(qos: .utility).async {
+            var discoveredProgress: [String: Double] = [:]
+            var extraEntries: [ReadingHistoryEntry] = []
+
+            for book in remaining {
+                if let pos = try? getReadingPosition(bookId: book.id), pos.scrollFraction > 0 {
+                    discoveredProgress[book.id] = pos.scrollFraction
+                    extraEntries.append(
+                        ReadingHistoryEntry(
+                            book: book,
+                            lastReadAt: pos.updatedAt,
+                            totalSeconds: 0,
+                            sessionCount: 1,
+                            progressFraction: pos.scrollFraction,
+                            chapterHref: pos.chapterHref,
+                            spineIndex: pos.spineIndex
+                        )
+                    )
+                }
+            }
+
+            let sortedExtras = extraEntries.sorted { $0.lastReadAt > $1.lastReadAt }
+            DispatchQueue.main.async {
+                guard self.hydrationGeneration == generation else { return }
+                self.hydratedProgressByBookID = discoveredProgress
+                if !sortedExtras.isEmpty {
+                    let existing = Set(self.readingHistory.map(\.book.id))
+                    let merged = self.readingHistory + sortedExtras.filter { !existing.contains($0.book.id) }
+                    self.readingHistory = merged.sorted { $0.lastReadAt > $1.lastReadAt }
+                }
+            }
         }
     }
 
     /// Resolve persisted bookmarks on launch and refresh stale bookmark data.
     private func restoreSecurityScopedAccess(for books: [BookRecord]) {
-        for book in books where scopedURLs[book.id] == nil {
-            do {
-                guard
-                    let encoded = try getBookmark(bookId: book.id),
-                    let data = Data(base64Encoded: encoded)
-                else { continue }
-
-                var isStale = false
-                let url = try URL(
-                    resolvingBookmarkData: data,
-                    options: [.withSecurityScope],
-                    relativeTo: nil,
-                    bookmarkDataIsStale: &isStale
-                )
-                guard url.startAccessingSecurityScopedResource() else {
-                    continue
-                }
-                scopedURLs[book.id] = url
-
-                if isStale {
-                    let refreshed = try url.bookmarkData(
-                        options: [.withSecurityScope],
-                        includingResourceValuesForKeys: nil,
-                        relativeTo: nil
-                    )
-                    try storeBookmark(
-                        bookId: book.id,
-                        bookmarkData: refreshed.base64EncodedString()
-                    )
-                }
-            } catch {
-                errorMessage = "Could not restore access to \(book.title): \(error.localizedDescription)"
-            }
+        let warnings = SecurityScopedBookmarkStore.shared.restoreAccess(for: books)
+        if let firstWarning = warnings.first {
+            errorMessage = firstWarning
         }
     }
 
     private func removeBook(_ book: BookRecord) {
         do {
-            if let url = scopedURLs.removeValue(forKey: book.id) {
-                url.stopAccessingSecurityScopedResource()
-            }
+            SecurityScopedBookmarkStore.shared.releaseAccess(forBookID: book.id)
             try MoonReaderCore.removeBook(bookId: book.id)
             if selectedBookID == book.id { selectedBookID = nil }
             refreshLibrary()
         } catch {
-            errorMessage = String(describing: error)
+            errorMessage = MoonReaderErrorFormatter.message(for: error)
         }
     }
 }
@@ -701,10 +874,10 @@ enum NavigationItem: String, CaseIterable {
         case .library: "All Books"
         case .recent: "Recently Read"
         case .finished: "Finished"
-        case .collections: "User Collections"
+        case .collections: "Collections"
         case .smartCollections: "Smart Collections"
         case .catalogs: "Online Catalogs"
-        case .statistics: "Reading Statistics"
+        case .statistics: "Statistics"
         case .settings: "Settings"
         }
     }
@@ -719,6 +892,35 @@ enum NavigationItem: String, CaseIterable {
         case .catalogs: "globe"
         case .statistics: "chart.bar.xaxis"
         case .settings: "gearshape"
+        }
+    }
+
+    var supportsSearch: Bool {
+        switch self {
+        case .library, .recent, .finished, .collections, .smartCollections:
+            return true
+        case .catalogs, .statistics, .settings:
+            return false
+        }
+    }
+
+    var showsImportButton: Bool {
+        switch self {
+        case .library, .recent, .finished, .collections, .smartCollections:
+            return true
+        case .catalogs, .statistics, .settings:
+            return false
+        }
+    }
+
+    var searchPrompt: String {
+        switch self {
+        case .collections:
+            return "Filter collections or books"
+        case .smartCollections:
+            return "Filter smart rules or books"
+        default:
+            return "Search books or authors"
         }
     }
 }

@@ -78,4 +78,12 @@ Status key: [ ] not started, [~] in progress, [x] implemented and tested.
 - [x] DMG packaging (hdiutil UDZO DMG creation and hdiutil verify passed in GitHub Actions CI)
 - [x] Release notes and user documentation (docs/USER_GUIDE.md, docs/RELEASE_NOTES.md, README.md, docs/DEVELOPMENT.md updated; CI passed)
 
+## 1.1 EPUB-First macOS Redesign
+- [x] Unified Design System & native macOS foundation (semantic Dynamic Type tokens, 2:3 cover grid, `⌘,` Settings scene, menu commands, shared security-scoped bookmark resolver)
+- [x] Library, Collections & Navigation redesign (contextual toolbar search, Grid/List parity, keyboard arrow/`Return`/`⌘O` navigation, collection rename/delete overlay, scalable progress hydration, duplicate merge confirmation, smart rule validation)
+- [x] Flagship EPUB reader redesign (`⇧⌘F` distraction-free mode, extended per-book preference persistence preserving custom font, periodic session checkpointing, scoped keyboard routing)
+- [x] EPUB passage highlights & notes (4-color highlights, floating selection bar, attached notes, sidebar filter & jump-to-passage, atomic `.bak`-recoverable per-book storage)
+- [x] Settings & Reading Statistics redesign (single-navigation horizontal Settings tabs without double sidebar, Swift Charts 14-day calendar chart, `MoonReaderNoticeBanner` feedback)
+- [x] EPUB-first UI scope cleanup (removed PDF, CBZ, and Document SwiftUI readers while preserving Rust core, UniFFI ABI stability, and existing SQLite records)
+
 A checkbox is only marked complete after implementation and relevant automated/manual validation.

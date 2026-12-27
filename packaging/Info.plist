@@ -34,7 +34,7 @@
     <array>
         <dict>
             <key>CFBundleTypeName</key>
-            <string>eBook Document</string>
+            <string>EPUB eBook</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
             <key>LSHandlerRank</key>
@@ -42,12 +42,6 @@
             <key>LSItemContentTypes</key>
             <array>
                 <string>org.idpf.epub-container</string>
-                <string>com.adobe.pdf</string>
-                <string>public.plain-text</string>
-                <string>public.html</string>
-                <string>public.rtf</string>
-                <string>org.openxmlformats.wordprocessingml.document</string>
-                <string>org.oasis-open.opendocument.text</string>
             </array>
         </dict>
     </array>

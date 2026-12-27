@@ -13,11 +13,11 @@ enum EPUBReaderTheme: String, CaseIterable, Identifiable {
     var colors: (background: String, foreground: String, link: String) {
         switch self {
         case .light:
-            return ("#ffffff", "#242424", "#245ea8")
+            return ("#ffffff", "#1e1f22", "#245ea8")
         case .sepia:
-            return ("#f4ecd8", "#433422", "#805b32")
+            return ("#f6efe0", "#3b2e1e", "#7e572e")
         case .dark:
-            return ("#1c1c1e", "#e7e2d8", "#d5ad75")
+            return ("#19191b", "#e6e1d6", "#d5ad75")
         case .highContrast:
             return ("#000000", "#ffffff", "#7cc4ff")
         }
@@ -26,17 +26,17 @@ enum EPUBReaderTheme: String, CaseIterable, Identifiable {
     var swatchColor: Color {
         switch self {
         case .light: return .white
-        case .sepia: return Color(red: 0.957, green: 0.925, blue: 0.847)
-        case .dark: return Color(white: 0.14)
+        case .sepia: return Color(red: 0.965, green: 0.937, blue: 0.878)
+        case .dark: return Color(red: 0.098, green: 0.098, blue: 0.106)
         case .highContrast: return .black
         }
     }
 
     var inkPreviewColor: Color {
         switch self {
-        case .light: return Color(white: 0.15)
-        case .sepia: return Color(red: 0.26, green: 0.20, blue: 0.13)
-        case .dark: return Color(white: 0.90)
+        case .light: return Color(red: 0.118, green: 0.122, blue: 0.133)
+        case .sepia: return Color(red: 0.231, green: 0.180, blue: 0.118)
+        case .dark: return Color(red: 0.902, green: 0.882, blue: 0.839)
         case .highContrast: return .white
         }
     }
@@ -46,9 +46,9 @@ enum EPUBReaderTheme: String, CaseIterable, Identifiable {
         case .light:
             return .white
         case .sepia:
-            return NSColor(calibratedRed: 0.957, green: 0.925, blue: 0.847, alpha: 1)
+            return NSColor(calibratedRed: 0.965, green: 0.937, blue: 0.878, alpha: 1)
         case .dark:
-            return NSColor(calibratedWhite: 0.11, alpha: 1)
+            return NSColor(calibratedRed: 0.098, green: 0.098, blue: 0.106, alpha: 1)
         case .highContrast:
             return .black
         }
@@ -87,8 +87,8 @@ enum EPUBPageWidth: String, CaseIterable, Identifiable {
     var maxWidthCSS: String {
         switch self {
         case .narrow: return "36rem"
-        case .standard: return "46rem"
-        case .wide: return "60rem"
+        case .standard: return "45rem"
+        case .wide: return "58rem"
         }
     }
 }
@@ -186,13 +186,33 @@ struct EPUBReaderAppearance: Equatable {
         self.fontScale = max(80, min(200, defaultFontScale))
     }
 
-    init(corePreferences: BookPreferences) {
+    init(corePreferences: BookPreferences, extendedPreferences: BookExtendedPreferences? = nil) {
         self.theme = EPUBReaderTheme(rawValue: corePreferences.theme) ?? .light
         self.fontFamily = EPUBFontFamily(rawValue: corePreferences.fontFamily) ?? .publisher
-        self.fontScale = Int(corePreferences.fontScale)
-        self.lineSpacing = corePreferences.lineSpacing
+        self.fontScale = max(80, min(200, Int(corePreferences.fontScale)))
+        self.lineSpacing = min(2.2, max(1.2, corePreferences.lineSpacing))
         self.pageWidth = EPUBPageWidth(rawValue: corePreferences.pageWidth) ?? .standard
         self.layoutMode = EPUBLayoutMode(coreMode: corePreferences.layoutMode)
+        if let extendedPreferences {
+            applyExtendedPreferences(extendedPreferences)
+        }
+    }
+
+    mutating func applyExtendedPreferences(_ extended: BookExtendedPreferences) {
+        let safe = extended.sanitized()
+        usePublisherFormatting = safe.usePublisherFormatting
+        textAlignment = EPUBTextAlignment(rawValue: safe.textAlignmentRaw) ?? .natural
+        paragraphSpacingEm = safe.paragraphSpacingEm
+        brightness = safe.brightness
+    }
+
+    func toExtendedPreferences() -> BookExtendedPreferences {
+        BookExtendedPreferences(
+            usePublisherFormatting: usePublisherFormatting,
+            textAlignmentRaw: textAlignment.rawValue,
+            paragraphSpacingEm: paragraphSpacingEm,
+            brightness: brightness
+        ).sanitized()
     }
 
     func effectiveLayoutMode(forWidth width: CGFloat) -> EPUBLayoutMode {
@@ -203,13 +223,14 @@ struct EPUBReaderAppearance: Equatable {
         return layoutMode
     }
 
+    /// Preserves the user's chosen `fontFamily` even while `usePublisherFormatting` is active.
     func toCorePreferences(bookId: String) -> BookPreferences {
         BookPreferences(
             bookId: bookId,
             theme: theme.rawValue,
-            fontFamily: usePublisherFormatting ? EPUBFontFamily.publisher.rawValue : fontFamily.rawValue,
+            fontFamily: fontFamily.rawValue,
             fontScale: UInt32(max(80, min(200, fontScale))),
-            lineSpacing: lineSpacing,
+            lineSpacing: min(2.2, max(1.2, lineSpacing)),
             pageWidth: pageWidth.rawValue,
             layoutMode: layoutMode.coreMode,
             updatedAt: 0
@@ -224,14 +245,14 @@ struct EPUBReaderAppearance: Equatable {
             .map { "text-align: \($0) !important;" } ?? ""
         let lineHeight = String(format: "%.2f", lineSpacing)
         let paraMargin = String(format: "%.2fem", paragraphSpacingEm)
-        let horizontalPad = isCompactViewport ? "1.1rem" : "3rem"
-        let columnGap = isCompactViewport ? "2.2rem" : "6rem"
-        let columnSubtract = isCompactViewport ? "2.2rem" : "6rem"
+        let horizontalPad = isCompactViewport ? "1.25rem" : "3.25rem"
+        let columnGap = isCompactViewport ? "2.5rem" : "6.5rem"
+        let columnSubtract = isCompactViewport ? "2.5rem" : "6.5rem"
 
         let layoutCSS: String
         switch layoutMode {
         case .continuous:
-            let sidePad = isCompactViewport ? "1rem" : "max(1.5rem, 5vw)"
+            let sidePad = isCompactViewport ? "1.25rem" : "max(2rem, 6vw)"
             layoutCSS = """
             html, body {
                 height: auto !important;
@@ -241,7 +262,7 @@ struct EPUBReaderAppearance: Equatable {
             body {
                 max-width: \(pageWidth.maxWidthCSS) !important;
                 margin: 0 auto !important;
-                padding: 2rem \(sidePad) !important;
+                padding: 2.75rem \(sidePad) 4rem \(sidePad) !important;
                 box-sizing: border-box !important;
                 column-count: auto !important;
                 column-width: auto !important;
@@ -256,7 +277,7 @@ struct EPUBReaderAppearance: Equatable {
             body {
                 height: calc(100vh - 3.5rem) !important;
                 margin: 0 !important;
-                padding: 1.75rem \(horizontalPad) !important;
+                padding: 1.85rem \(horizontalPad) !important;
                 box-sizing: border-box !important;
                 column-width: calc(100vw - \(columnSubtract)) !important;
                 column-gap: \(columnGap) !important;
@@ -273,18 +294,26 @@ struct EPUBReaderAppearance: Equatable {
             body {
                 height: calc(100vh - 3.5rem) !important;
                 margin: 0 !important;
-                padding: 1.75rem 3rem !important;
+                padding: 1.85rem 3.25rem !important;
                 box-sizing: border-box !important;
-                column-width: calc((100vw - 9rem) / 2) !important;
-                column-gap: 3rem !important;
+                column-width: calc((100vw - 10.5rem) / 2) !important;
+                column-gap: 4rem !important;
                 column-fill: auto !important;
                 max-width: none !important;
             }
             """
         }
 
+        let typographyBaseline = """
+        html {
+            text-rendering: optimizeLegibility;
+            -webkit-font-smoothing: antialiased;
+        }
+        """
+
         if usePublisherFormatting {
             return """
+            \(typographyBaseline)
             html, body {
                 background: \(colors.background) !important;
                 color: \(colors.foreground) !important;
@@ -298,6 +327,7 @@ struct EPUBReaderAppearance: Equatable {
         }
 
         return """
+        \(typographyBaseline)
         html, body {
             background: \(colors.background) !important;
             color: \(colors.foreground) !important;
@@ -309,14 +339,16 @@ struct EPUBReaderAppearance: Equatable {
         p, li, blockquote {
             line-height: \(lineHeight) !important;
             margin-bottom: \(paraMargin);
+            hanging-punctuation: first allow-end;
             \(fontRule)
             \(alignRule)
         }
         h1, h2, h3, h4 {
-            line-height: 1.3 !important;
-            margin-top: 1.25em;
-            margin-bottom: 0.55em;
+            line-height: 1.28 !important;
+            margin-top: 1.35em;
+            margin-bottom: 0.6em;
             break-inside: avoid !important;
+            letter-spacing: -0.01em;
             \(fontRule)
         }
         img, figure { break-inside: avoid !important; }
@@ -372,6 +404,7 @@ struct EPUBLocationRestoreTarget: Equatable {
     let scrollFraction: Double
     let searchQuery: String?
     let searchOccurrence: Int
+    let annotationID: String?
     let startAtLastPage: Bool
 
     static func position(
@@ -386,6 +419,7 @@ struct EPUBLocationRestoreTarget: Equatable {
             scrollFraction: scrollFraction,
             searchQuery: nil,
             searchOccurrence: 0,
+            annotationID: nil,
             startAtLastPage: false
         )
     }
@@ -398,6 +432,20 @@ struct EPUBLocationRestoreTarget: Equatable {
             scrollFraction: 0,
             searchQuery: query,
             searchOccurrence: occurrence,
+            annotationID: nil,
+            startAtLastPage: false
+        )
+    }
+
+    static func annotation(_ item: EPUBAnnotation) -> EPUBLocationRestoreTarget {
+        EPUBLocationRestoreTarget(
+            id: UUID(),
+            anchor: item.anchor,
+            quote: item.quote,
+            scrollFraction: item.scrollFraction,
+            searchQuery: nil,
+            searchOccurrence: 0,
+            annotationID: item.id,
             startAtLastPage: false
         )
     }
@@ -410,6 +458,7 @@ struct EPUBLocationRestoreTarget: Equatable {
             scrollFraction: 1.0,
             searchQuery: nil,
             searchOccurrence: 0,
+            annotationID: nil,
             startAtLastPage: true
         )
     }

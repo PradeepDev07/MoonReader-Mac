@@ -123,11 +123,17 @@ enum CatalogClient {
     private static func fileExtension(for link: OpdsAcquisitionLink, url: URL) -> String {
         let lowerType = link.mediaType.lowercased()
         if lowerType.contains("epub") { return "epub" }
-        if lowerType.contains("pdf") { return "pdf" }
-        if lowerType.contains("comicbook") || lowerType.contains("cbz") { return "cbz" }
-        if lowerType.contains("fictionbook") || lowerType.contains("fb2") { return "fb2" }
         let pathExt = url.pathExtension.lowercased()
-        return pathExt.isEmpty ? "epub" : pathExt
+        return pathExt == "epub" ? "epub" : "epub"
+    }
+
+    static func isEpubAcquisition(_ link: OpdsAcquisitionLink) -> Bool {
+        let lowerType = link.mediaType.lowercased()
+        if lowerType.contains("epub") { return true }
+        if lowerType.isEmpty {
+            return URL(string: link.href)?.pathExtension.lowercased() == "epub"
+        }
+        return false
     }
 
     private static func sanitizedFilename(_ raw: String) -> String {
@@ -143,6 +149,7 @@ struct DuplicateManagerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var groups: [DuplicateGroup] = []
     @State private var selectedPrimaryByGroup: [String: String] = [:]
+    @State private var pendingMergeGroup: DuplicateGroup?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -163,29 +170,43 @@ struct DuplicateManagerSheet: View {
                     List(groups, id: \.groupKey) { group in
                         Section(header: Text(label(for: group.reason))) {
                             ForEach(group.books, id: \.id) { book in
+                                let isPrimary = selectedPrimary(for: group) == book.id
                                 HStack(spacing: MoonReaderSpacing.sm) {
-                                    Image(systemName: selectedPrimary(for: group) == book.id ? "largecircle.fill.circle" : "circle")
-                                        .foregroundStyle(Color.accentColor)
+                                    Image(systemName: isPrimary ? "largecircle.fill.circle" : "circle")
+                                        .foregroundStyle(isPrimary ? Color.accentColor : Color.secondary)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(book.title).font(MoonReaderTypography.cardTitle)
-                                        Text("\(book.format.displayName) · \(ByteCountFormatter.string(fromByteCount: Int64(book.fileSize), countStyle: .file)) · \(book.filePath)")
+                                        Text(book.title)
+                                            .font(MoonReaderTypography.cardTitle)
+                                        Text(duplicateSubtitle(for: book))
                                             .font(MoonReaderTypography.captionMeta)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                             .truncationMode(.middle)
+                                            .help(book.filePath)
                                     }
+                                    Spacer()
+                                    Button("Reveal") {
+                                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: book.filePath)])
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .controlSize(.small)
                                 }
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     selectedPrimaryByGroup[group.groupKey] = book.id
                                 }
-                                .accessibilityAddTraits(selectedPrimary(for: group) == book.id ? .isSelected : [])
+                                .accessibilityAddTraits(isPrimary ? .isSelected : [])
                             }
-                            Button("Merge Group into Selected Primary") {
-                                merge(group: group)
+
+                            HStack {
+                                Spacer()
+                                Button("Merge into Selected Primary…") {
+                                    pendingMergeGroup = group
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                            .padding(.top, MoonReaderSpacing.xxs)
                         }
                     }
                     .listStyle(.inset)
@@ -195,9 +216,44 @@ struct DuplicateManagerSheet: View {
             Spacer()
             Button("Done") { dismiss() }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
         }
         .moonReaderErrorAlert(title: "Duplicate Merge Error", message: $errorMessage)
+        .confirmationDialog(
+            "Merge Duplicate Books?",
+            isPresented: Binding(
+                get: { pendingMergeGroup != nil },
+                set: { if !$0 { pendingMergeGroup = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Merge Duplicates", role: .destructive) {
+                if let group = pendingMergeGroup {
+                    merge(group: group)
+                }
+                pendingMergeGroup = nil
+            }
+            Button("Cancel", role: .cancel) {
+                pendingMergeGroup = nil
+            }
+        } message: {
+            if let group = pendingMergeGroup {
+                let primaryID = selectedPrimary(for: group)
+                let primaryTitle = group.books.first(where: { $0.id == primaryID })?.title ?? "selected primary"
+                let count = max(1, group.books.count - 1)
+                Text("Bookmarks and reading history from \(count) duplicate catalog \(count == 1 ? "entry" : "entries") will be merged into “\(primaryTitle)”. Original files on disk are not deleted.")
+            }
+        }
         .onAppear(perform: reload)
+    }
+
+    private func duplicateSubtitle(for book: BookRecord) -> String {
+        let size = ByteCountFormatter.string(fromByteCount: Int64(book.fileSize), countStyle: .file)
+        let url = URL(fileURLWithPath: book.filePath)
+        let folder = url.deletingLastPathComponent().lastPathComponent
+        let filename = url.lastPathComponent
+        let location = folder.isEmpty ? filename : "\(folder)/\(filename)"
+        return "\(book.format.displayName) · \(size) · \(location)"
     }
 
     private func selectedPrimary(for group: DuplicateGroup) -> String {
@@ -214,9 +270,18 @@ struct DuplicateManagerSheet: View {
 
     private func reload() {
         do {
-            groups = try findDuplicateGroups()
+            let raw = try findDuplicateGroups()
+            groups = raw.compactMap { group in
+                let epubs = group.books.filter { $0.format == .epub }
+                guard epubs.count > 1 else { return nil }
+                return DuplicateGroup(
+                    groupKey: group.groupKey,
+                    reason: group.reason,
+                    books: epubs
+                )
+            }
         } catch {
-            errorMessage = String(describing: error)
+            errorMessage = MoonReaderErrorFormatter.message(for: error)
         }
     }
 
@@ -229,7 +294,7 @@ struct DuplicateManagerSheet: View {
             reload()
             onMerged()
         } catch {
-            errorMessage = String(describing: error)
+            errorMessage = MoonReaderErrorFormatter.message(for: error)
         }
     }
 }
@@ -241,6 +306,7 @@ struct BulkEditMetadataSheet: View {
     let onSaved: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var bookFilter = ""
     @State private var selectedBookIDs: Set<String> = []
     @State private var author = ""
     @State private var publisher = ""
@@ -248,78 +314,131 @@ struct BulkEditMetadataSheet: View {
     @State private var selectedCollectionIDs: Set<String> = []
     @State private var errorMessage: String?
 
+    private var filteredBooks: [BookRecord] {
+        let query = bookFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return books }
+        return books.filter {
+            $0.title.localizedCaseInsensitiveContains(query)
+                || ($0.author?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    private var hasPendingChanges: Bool {
+        !author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !publisher.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !selectedTagIDs.isEmpty
+            || !selectedCollectionIDs.isEmpty
+    }
+
     var body: some View {
         MoonReaderSheetContainer(
             title: "Bulk Edit Metadata",
             subtitle: "\(selectedBookIDs.count) of \(books.count) books selected",
-            minWidth: 520,
-            minHeight: 500
+            minWidth: 560,
+            minHeight: 540
         ) {
-            Form {
-                Section("Select Books (\(selectedBookIDs.count) selected)") {
-                    List(books, id: \.id) { book in
-                        Toggle(book.title, isOn: Binding(
+            VStack(spacing: 0) {
+                VStack(spacing: MoonReaderSpacing.sm) {
+                    HStack(spacing: MoonReaderSpacing.sm) {
+                        TextField("Filter books…", text: $bookFilter)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Select All") {
+                            selectedBookIDs.formUnion(filteredBooks.map(\.id))
+                        }
+                        .controlSize(.small)
+                        Button("Clear") {
+                            selectedBookIDs.removeAll()
+                        }
+                        .controlSize(.small)
+                        .disabled(selectedBookIDs.isEmpty)
+                    }
+                    .padding(.horizontal, MoonReaderSpacing.lg)
+                    .padding(.top, MoonReaderSpacing.md)
+
+                    List(filteredBooks, id: \.id) { book in
+                        Toggle(isOn: Binding(
                             get: { selectedBookIDs.contains(book.id) },
                             set: { on in
                                 if on { selectedBookIDs.insert(book.id) } else { selectedBookIDs.remove(book.id) }
                             }
-                        ))
-                    }
-                    .frame(height: 160)
-                }
-
-                Section("Metadata Updates (leave blank to keep existing)") {
-                    TextField("Author", text: $author)
-                    TextField("Publisher", text: $publisher)
-                }
-
-                if !tags.isEmpty {
-                    Section("Attach Tags") {
-                        ForEach(tags, id: \.id) { tag in
-                            Toggle(tag.name, isOn: Binding(
-                                get: { selectedTagIDs.contains(tag.id) },
-                                set: { on in
-                                    if on { selectedTagIDs.insert(tag.id) } else { selectedTagIDs.remove(tag.id) }
+                        )) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(book.title)
+                                    .font(MoonReaderTypography.cardTitle)
+                                    .lineLimit(1)
+                                if let author = book.author, !author.isEmpty {
+                                    Text(author)
+                                        .font(MoonReaderTypography.captionMeta)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
-                            ))
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                    }
+                    .listStyle(.inset)
+                    .frame(height: 180)
+                }
+
+                Divider()
+
+                Form {
+                    Section("Metadata Updates (leave blank to keep existing)") {
+                        TextField("Author", text: $author)
+                        TextField("Publisher", text: $publisher)
+                    }
+
+                    if !tags.isEmpty {
+                        Section("Attach Tags") {
+                            ForEach(tags, id: \.id) { tag in
+                                Toggle(tag.name, isOn: Binding(
+                                    get: { selectedTagIDs.contains(tag.id) },
+                                    set: { on in
+                                        if on { selectedTagIDs.insert(tag.id) } else { selectedTagIDs.remove(tag.id) }
+                                    }
+                                ))
+                            }
+                        }
+                    }
+
+                    if !collections.isEmpty {
+                        Section("Add to Collections") {
+                            ForEach(collections, id: \.id) { col in
+                                Toggle(UserCollectionOverlayStore.shared.displayName(for: col), isOn: Binding(
+                                    get: { selectedCollectionIDs.contains(col.id) },
+                                    set: { on in
+                                        if on { selectedCollectionIDs.insert(col.id) } else { selectedCollectionIDs.remove(col.id) }
+                                    }
+                                ))
+                            }
                         }
                     }
                 }
-
-                if !collections.isEmpty {
-                    Section("Add to Collections") {
-                        ForEach(collections, id: \.id) { col in
-                            Toggle(col.name, isOn: Binding(
-                                get: { selectedCollectionIDs.contains(col.id) },
-                                set: { on in
-                                    if on { selectedCollectionIDs.insert(col.id) } else { selectedCollectionIDs.remove(col.id) }
-                                }
-                            ))
-                        }
-                    }
-                }
+                .formStyle(.grouped)
             }
-            .formStyle(.grouped)
         } footer: {
             Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
             Spacer()
-            Button("Apply") { applyPatch() }
-                .buttonStyle(.borderedProminent)
-                .disabled(selectedBookIDs.isEmpty)
+            Button(selectedBookIDs.isEmpty ? "Apply" : "Apply to \(selectedBookIDs.count)") {
+                applyPatch()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(selectedBookIDs.isEmpty || !hasPendingChanges)
         }
         .moonReaderErrorAlert(title: "Bulk Edit Error", message: $errorMessage)
-        .onAppear {
-            selectedBookIDs = Set(books.map(\.id))
-        }
     }
 
     private func applyPatch() {
+        let trimmedAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPublisher = publisher.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             _ = try bulkUpdateBooks(
                 patch: BulkMetadataPatch(
                     bookIds: Array(selectedBookIDs),
-                    author: author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : author,
-                    publisher: publisher.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : publisher,
+                    author: trimmedAuthor.isEmpty ? nil : trimmedAuthor,
+                    publisher: trimmedPublisher.isEmpty ? nil : trimmedPublisher,
                     addTagIds: Array(selectedTagIDs),
                     addCollectionIds: Array(selectedCollectionIDs)
                 )
@@ -327,97 +446,129 @@ struct BulkEditMetadataSheet: View {
             onSaved()
             dismiss()
         } catch {
-            errorMessage = String(describing: error)
+            errorMessage = MoonReaderErrorFormatter.message(for: error)
         }
+    }
+}
+
+enum SmartRuleReadingStatus: String, CaseIterable, Identifiable {
+    case any = "Any"
+    case unread = "Unread"
+    case inProgress = "In Progress"
+
+    var id: String { rawValue }
+}
+
+struct SmartCollectionValidation {
+    static func validate(name: String, existingNames: [String]) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return "Enter a smart collection name."
+        }
+        if existingNames.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            return "A smart collection named “\(trimmed)” already exists."
+        }
+        return nil
     }
 }
 
 struct SmartCollectionEditorSheet: View {
     let tags: [TagRecord]
+    var existingNames: [String] = []
     let onCreated: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
     @State private var queryText = ""
     @State private var authorFilter = ""
-    @State private var formatSelection = "Any"
     @State private var selectedTagID = ""
-    @State private var unreadOnly = false
-    @State private var inProgressOnly = false
+    @State private var readingStatus: SmartRuleReadingStatus = .any
     @State private var errorMessage: String?
+
+    private var nameValidationError: String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return nil }
+        return SmartCollectionValidation.validate(name: trimmed, existingNames: existingNames)
+    }
+
+    private var canCreate: Bool {
+        SmartCollectionValidation.validate(name: name, existingNames: existingNames) == nil
+    }
 
     var body: some View {
         MoonReaderSheetContainer(
             title: "New Smart Collection",
-            subtitle: "Match library books dynamically by metadata or status.",
-            minWidth: 440,
-            minHeight: 400
+            subtitle: "Match library books dynamically by metadata or reading status.",
+            minWidth: 460,
+            minHeight: 420
         ) {
             Form {
-                TextField("Smart Collection Name", text: $name)
-                TextField("Search text contains", text: $queryText)
-                TextField("Author contains", text: $authorFilter)
-
-                Picker("Format", selection: $formatSelection) {
-                    Text("Any Format").tag("Any")
-                    ForEach(["EPUB", "PDF", "CBZ", "FB2", "RTF", "DOCX", "ODT", "TXT", "Markdown", "HTML"], id: \.self) { fmt in
-                        Text(fmt).tag(fmt)
+                Section("Rule Name") {
+                    TextField("Smart Collection Name", text: $name)
+                    if let nameValidationError {
+                        Text(nameValidationError)
+                            .font(MoonReaderTypography.captionMeta)
+                            .foregroundStyle(.red)
                     }
                 }
 
-                if !tags.isEmpty {
-                    Picker("Tag", selection: $selectedTagID) {
-                        Text("Any Tag").tag("")
-                        ForEach(tags, id: \.id) { tag in
-                            Text(tag.name).tag(tag.id)
+                Section("Criteria") {
+                    TextField("Search text contains", text: $queryText)
+                    TextField("Author contains", text: $authorFilter)
+
+                    if !tags.isEmpty {
+                        Picker("Tag", selection: $selectedTagID) {
+                            Text("Any Tag").tag("")
+                            ForEach(tags, id: \.id) { tag in
+                                Text(tag.name).tag(tag.id)
+                            }
                         }
                     }
-                }
 
-                Toggle("Unread books only", isOn: $unreadOnly)
-                Toggle("Currently in progress only", isOn: $inProgressOnly)
+                    Picker("Reading Status", selection: $readingStatus) {
+                        ForEach(SmartRuleReadingStatus.allCases) { status in
+                            Text(status.rawValue).tag(status)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
             }
             .formStyle(.grouped)
         } footer: {
             Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
             Spacer()
             Button("Create") { saveRule() }
                 .buttonStyle(.borderedProminent)
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canCreate)
         }
         .moonReaderErrorAlert(title: "Smart Collection Error", message: $errorMessage)
     }
 
     private func saveRule() {
-        let formatFilter: BookFormat? = switch formatSelection {
-        case "EPUB": .epub
-        case "PDF": .pdf
-        case "CBZ": .cbz
-        case "FB2": .fb2
-        case "RTF": .rtf
-        case "DOCX": .docx
-        case "ODT": .odt
-        case "TXT": .text
-        case "Markdown": .markdown
-        case "HTML": .html
-        default: nil
+        if let issue = SmartCollectionValidation.validate(name: name, existingNames: existingNames) {
+            errorMessage = issue
+            return
         }
         do {
             _ = try createSmartCollection(
                 input: NewSmartCollection(
-                    name: name,
-                    queryText: queryText,
-                    formatFilter: formatFilter,
-                    authorFilter: authorFilter.isEmpty ? nil : authorFilter,
+                    name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                    queryText: queryText.trimmingCharacters(in: .whitespacesAndNewlines),
+                    formatFilter: .epub,
+                    authorFilter: authorFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? nil
+                        : authorFilter.trimmingCharacters(in: .whitespacesAndNewlines),
                     tagId: selectedTagID.isEmpty ? nil : selectedTagID,
-                    unreadOnly: unreadOnly,
-                    inProgressOnly: inProgressOnly
+                    unreadOnly: readingStatus == .unread,
+                    inProgressOnly: readingStatus == .inProgress
                 )
             )
             onCreated()
             dismiss()
         } catch {
-            errorMessage = String(describing: error)
+            errorMessage = MoonReaderErrorFormatter.message(for: error)
         }
     }
 }
@@ -438,7 +589,8 @@ struct CatalogBrowserView: View {
     @State private var entries: [OpdsEntry] = []
     @State private var nextPageURL: String?
     @State private var isLoading = false
-    @State private var statusMessage: String?
+    @State private var activeDownloadHrefs: Set<String> = []
+    @State private var statusBanner: (message: String, tone: NoticeTone)?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -480,10 +632,18 @@ struct CatalogBrowserView: View {
                     }
                 }
 
-                if let statusMessage {
-                    Text(statusMessage)
-                        .font(MoonReaderTypography.captionMeta)
-                        .foregroundStyle(.secondary)
+                if let statusBanner {
+                    MoonReaderNoticeBanner(
+                        systemImage: statusBanner.tone == .error ? "exclamationmark.triangle" : "checkmark.circle",
+                        message: statusBanner.message,
+                        tone: statusBanner.tone
+                    ) {
+                        Button("Dismiss") {
+                            self.statusBanner = nil
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                    }
                 }
             }
             .padding(MoonReaderSpacing.lg)
@@ -503,7 +663,7 @@ struct CatalogBrowserView: View {
                 List(entries, id: \.id) { entry in
                     HStack(alignment: .top, spacing: MoonReaderSpacing.md) {
                         VStack(alignment: .leading, spacing: MoonReaderSpacing.xxs) {
-                            Text(entry.title).font(MoonReaderTypography.cardTitle)
+                            Text(entry.title).font(MoonReaderTypography.listTitle)
                             if let author = entry.author {
                                 Text(author)
                                     .font(MoonReaderTypography.captionMeta)
@@ -524,12 +684,19 @@ struct CatalogBrowserView: View {
                             }
                             .controlSize(.small)
                         }
-                        ForEach(entry.links.prefix(2), id: \.href) { link in
-                            Button(link.title ?? "Import") {
-                                downloadEntry(entry: entry, link: link)
+                        let epubLinks = entry.links.filter { CatalogClient.isEpubAcquisition($0) }
+                        ForEach(epubLinks.prefix(1), id: \.href) { link in
+                            if activeDownloadHrefs.contains(link.href) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .padding(.horizontal, MoonReaderSpacing.sm)
+                            } else {
+                                Button(link.title ?? "Import EPUB") {
+                                    downloadEntry(entry: entry, link: link)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
                         }
                     }
                     .padding(.vertical, MoonReaderSpacing.xxs)
@@ -565,7 +732,7 @@ struct CatalogBrowserView: View {
         let raw = urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
         isLoading = true
-        statusMessage = nil
+        statusBanner = nil
         let kind = serverKind
         let enabled = settings.isExplicitNetworkEnabled
 
@@ -593,15 +760,17 @@ struct CatalogBrowserView: View {
             } catch {
                 await MainActor.run {
                     isLoading = false
-                    errorMessage = error.localizedDescription
+                    let msg = MoonReaderErrorFormatter.message(for: error)
+                    statusBanner = (msg, .error)
+                    errorMessage = msg
                 }
             }
         }
     }
 
     private func downloadEntry(entry: OpdsEntry, link: OpdsAcquisitionLink) {
-        isLoading = true
-        statusMessage = "Downloading \(entry.title)…"
+        activeDownloadHrefs.insert(link.href)
+        statusBanner = ("Downloading “\(entry.title)”…", .info)
         let enabled = settings.isExplicitNetworkEnabled
         Task {
             do {
@@ -611,15 +780,16 @@ struct CatalogBrowserView: View {
                     explicitNetworkEnabled: enabled
                 )
                 await MainActor.run {
-                    isLoading = false
-                    statusMessage = "Imported “\(imported.title)” into local library."
+                    activeDownloadHrefs.remove(link.href)
+                    statusBanner = ("Imported “\(imported.title)” into your local library.", .info)
                     onImported()
                 }
             } catch {
                 await MainActor.run {
-                    isLoading = false
-                    statusMessage = nil
-                    errorMessage = error.localizedDescription
+                    activeDownloadHrefs.remove(link.href)
+                    let msg = MoonReaderErrorFormatter.message(for: error)
+                    statusBanner = (msg, .error)
+                    errorMessage = msg
                 }
             }
         }

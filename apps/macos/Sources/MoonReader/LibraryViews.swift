@@ -1,27 +1,55 @@
 import MoonReaderCore
 import SwiftUI
 
-enum LibraryViewMode: String, CaseIterable, Identifiable {
-    case grid = "Grid"
-    case list = "List"
+struct BookContextMenuContent: View {
+    let book: BookRecord
+    let collections: [CollectionRecord]
+    let collectionOverlay: UserCollectionOverlayStore
+    let onOpenBook: (BookRecord) -> Void
+    var onOpenInNewWindow: ((BookRecord) -> Void)? = nil
+    let onAddToCollection: (BookRecord, CollectionRecord) -> Void
+    var onRemoveFromCurrentCollection: ((BookRecord) -> Void)? = nil
+    let onManageTags: (BookRecord) -> Void
+    let onRemoveBook: (BookRecord) -> Void
 
-    var id: String { rawValue }
+    private var visibleCollections: [CollectionRecord] {
+        collectionOverlay.visibleCollections(from: collections)
+    }
 
-    var symbol: String {
-        switch self {
-        case .grid: "square.grid.2x2"
-        case .list: "list.bullet"
+    var body: some View {
+        Button("Read") {
+            onOpenBook(book)
+        }
+        if let onOpenInNewWindow {
+            Button("Open in New Window") {
+                onOpenInNewWindow(book)
+            }
+        }
+        Divider()
+        Menu("Add to Collection") {
+            if visibleCollections.isEmpty {
+                Text("No collections yet")
+            } else {
+                ForEach(visibleCollections, id: \.id) { collection in
+                    Button(collectionOverlay.displayName(for: collection)) {
+                        onAddToCollection(book, collection)
+                    }
+                }
+            }
+        }
+        if let onRemoveFromCurrentCollection {
+            Button("Remove from Collection") {
+                onRemoveFromCurrentCollection(book)
+            }
+        }
+        Button("Manage Tags…") {
+            onManageTags(book)
+        }
+        Divider()
+        Button("Remove from Library", role: .destructive) {
+            onRemoveBook(book)
         }
     }
-}
-
-enum LibrarySortOption: String, CaseIterable, Identifiable {
-    case recentlyAdded = "Recently Added"
-    case title = "Title"
-    case author = "Author"
-    case fileSize = "File Size"
-
-    var id: String { rawValue }
 }
 
 struct AllBooksView: View {
@@ -30,7 +58,7 @@ struct AllBooksView: View {
     let progressByBookID: [String: Double]
     @Binding var searchText: String
     @Binding var sortOption: LibrarySortOption
-    @Binding var formatFilter: String
+    @Binding var statusFilter: LibraryStatusFilter
     @Binding var viewMode: LibraryViewMode
     @Binding var selectedBookID: String?
 
@@ -44,14 +72,24 @@ struct AllBooksView: View {
     private var filteredAndSortedBooks: [BookRecord] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtered = books.filter { book in
-            let matchesFormat = formatFilter == "All Formats" || book.format.displayName == formatFilter
-            if !matchesFormat { return false }
+            let progress = progressByBookID[book.id] ?? 0
+            switch statusFilter {
+            case .all:
+                break
+            case .unread:
+                if progress > 0.001 { return false }
+            case .inProgress:
+                if progress <= 0.001 || MoonReaderFormatters.isFinished(progressFraction: progress) { return false }
+            case .finished:
+                if !MoonReaderFormatters.isFinished(progressFraction: progress) { return false }
+            }
             if query.isEmpty { return true }
             let inTitle = book.title.localizedCaseInsensitiveContains(query)
             let inAuthor = book.author?.localizedCaseInsensitiveContains(query) ?? false
-            let inFormat = book.format.displayName.localizedCaseInsensitiveContains(query)
-            return inTitle || inAuthor || inFormat
+            let inPublisher = book.publisher?.localizedCaseInsensitiveContains(query) ?? false
+            return inTitle || inAuthor || inPublisher
         }
+
         switch sortOption {
         case .title:
             return filtered.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
@@ -59,15 +97,18 @@ struct AllBooksView: View {
             return filtered.sorted {
                 ($0.author ?? "zzz").localizedCaseInsensitiveCompare($1.author ?? "zzz") == .orderedAscending
             }
-        case .fileSize:
-            return filtered.sorted { $0.fileSize > $1.fileSize }
+        case .progress:
+            return filtered.sorted {
+                (progressByBookID[$0.id] ?? 0) > (progressByBookID[$1.id] ?? 0)
+            }
         case .recentlyAdded:
             return filtered.sorted { $0.importedAt > $1.importedAt }
         }
     }
 
     private var hasActiveFilter: Bool {
-        formatFilter != "All Formats" || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        statusFilter != .all
+            || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -76,7 +117,7 @@ struct AllBooksView: View {
                 MoonReaderEmptyState(
                     title: "Your Library Is Empty",
                     systemImage: "books.vertical",
-                    message: "Import EPUB, PDF, CBZ, Markdown, HTML, TXT, FB2, RTF, DOCX, or ODT books to start building your offline library.",
+                    message: "Import EPUB books to build your private, offline reading library.",
                     actionTitle: "Import Books…",
                     action: onImport
                 )
@@ -91,14 +132,30 @@ struct AllBooksView: View {
                         MoonReaderEmptyState(
                             title: "No Matching Books",
                             systemImage: "magnifyingglass",
-                            message: "Try adjusting your search term or format filter.",
+                            message: "Try adjusting your search or reading status filter.",
                             actionTitle: "Clear Filters",
                             action: clearFilters
                         )
-                    } else if viewMode == .grid {
-                        gridContent(books: filteredAndSortedBooks)
                     } else {
-                        listContent(books: filteredAndSortedBooks)
+                        LibraryBooksCollectionView(
+                            books: filteredAndSortedBooks,
+                            progressByBookID: progressByBookID,
+                            viewMode: viewMode,
+                            actionTitle: "Read",
+                            selectedBookID: $selectedBookID,
+                            onOpenBook: onOpenBook
+                        ) { book in
+                            BookContextMenuContent(
+                                book: book,
+                                collections: collections,
+                                collectionOverlay: .shared,
+                                onOpenBook: onOpenBook,
+                                onOpenInNewWindow: onOpenInNewWindow,
+                                onAddToCollection: onAddToCollection,
+                                onManageTags: onManageTags,
+                                onRemoveBook: onRemoveBook
+                            )
+                        }
                     }
                 }
             }
@@ -109,122 +166,65 @@ struct AllBooksView: View {
 
     private var activeFilterBar: some View {
         HStack(spacing: MoonReaderSpacing.sm) {
-            Image(systemName: "line.3.horizontal.decrease.circle")
-                .foregroundStyle(.secondary)
-            if formatFilter != "All Formats" {
-                Text("Format: \(formatFilter)")
-                    .font(MoonReaderTypography.captionMeta)
-                    .padding(.horizontal, MoonReaderSpacing.sm)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(MoonReaderColors.badgeSurface))
+            if statusFilter != .all {
+                FilterChip(title: statusFilter.rawValue) {
+                    statusFilter = .all
+                }
             }
-            if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("Search: “\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))”")
-                    .font(MoonReaderTypography.captionMeta)
-                    .padding(.horizontal, MoonReaderSpacing.sm)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(MoonReaderColors.badgeSurface))
+            let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                FilterChip(title: "“\(trimmed)”") {
+                    searchText = ""
+                }
             }
             Spacer()
-            Button("Clear") {
-                clearFilters()
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
+            Button("Clear All", action: clearFilters)
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .foregroundStyle(.secondary)
         }
         .padding(.horizontal, MoonReaderSpacing.lg)
         .padding(.vertical, MoonReaderSpacing.xs)
         .background(.bar)
     }
 
-    private func gridContent(books: [BookRecord]) -> some View {
-        ScrollView {
-            LazyVGrid(
-                columns: [
-                    GridItem(
-                        .adaptive(minimum: MoonReaderMetrics.gridMinColumnWidth, maximum: 192),
-                        spacing: MoonReaderSpacing.lg,
-                        alignment: .top
-                    )
-                ],
-                spacing: MoonReaderSpacing.lg
-            ) {
-                ForEach(books, id: \.id) { book in
-                    BookGridCard(
-                        book: book,
-                        progressFraction: progressByBookID[book.id],
-                        isSelected: selectedBookID == book.id,
-                        onSelect: { selectedBookID = book.id },
-                        onOpen: { onOpenBook(book) }
-                    )
-                    .contextMenu {
-                        bookContextMenu(for: book)
-                    }
-                }
-            }
-            .padding(MoonReaderSpacing.lg)
-        }
-        .background(MoonReaderColors.windowBackground)
-    }
-
-    private func listContent(books: [BookRecord]) -> some View {
-        List(books, id: \.id) { book in
-            BookListRow(
-                book: book,
-                progressFraction: progressByBookID[book.id],
-                secondaryDetail: nil,
-                isSelected: selectedBookID == book.id,
-                actionTitle: "Read",
-                onSelect: { selectedBookID = book.id },
-                onOpen: { onOpenBook(book) }
-            )
-            .contextMenu {
-                bookContextMenu(for: book)
-            }
-        }
-        .listStyle(.inset)
-    }
-
-    @ViewBuilder
-    private func bookContextMenu(for book: BookRecord) -> some View {
-        Button("Read") {
-            onOpenBook(book)
-        }
-        if let onOpenInNewWindow {
-            Button("Open in New Window") {
-                onOpenInNewWindow(book)
-            }
-        }
-        Menu("Add to Collection") {
-            if collections.isEmpty {
-                Text("Create a collection first")
-            } else {
-                ForEach(collections, id: \.id) { collection in
-                    Button(collection.name) {
-                        onAddToCollection(book, collection)
-                    }
-                }
-            }
-        }
-        Button("Manage Tags…") {
-            onManageTags(book)
-        }
-        Divider()
-        Button("Remove from Library", role: .destructive) {
-            onRemoveBook(book)
-        }
-    }
-
     private func clearFilters() {
         searchText = ""
-        formatFilter = "All Formats"
+        statusFilter = .all
     }
 }
 
 struct RecentlyReadView: View {
     let entries: [ReadingHistoryEntry]
+    let collections: [CollectionRecord]
+    let progressByBookID: [String: Double]
+    @Binding var searchText: String
+    @Binding var viewMode: LibraryViewMode
     @Binding var selectedBookID: String?
+
     let onOpenBook: (BookRecord) -> Void
+    var onOpenInNewWindow: ((BookRecord) -> Void)? = nil
+    let onAddToCollection: (BookRecord, CollectionRecord) -> Void
+    let onManageTags: (BookRecord) -> Void
+    let onRemoveBook: (BookRecord) -> Void
+    let onBrowseLibrary: () -> Void
+
+    private var filteredEntries: [ReadingHistoryEntry] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return entries }
+        return entries.filter { entry in
+            entry.book.title.localizedCaseInsensitiveContains(query)
+                || (entry.book.author?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    private var durationDetails: [String: String] {
+        var map: [String: String] = [:]
+        for entry in filteredEntries where entry.totalSeconds > 0 {
+            map[entry.book.id] = MoonReaderFormatters.readingDuration(seconds: entry.totalSeconds)
+        }
+        return map
+    }
 
     var body: some View {
         Group {
@@ -232,41 +232,85 @@ struct RecentlyReadView: View {
                 MoonReaderEmptyState(
                     title: "No Recent Reading",
                     systemImage: "clock",
-                    message: "Books you open appear here with your reading progress and time spent."
+                    message: "Books you open appear here with your reading progress and time spent.",
+                    actionTitle: "Browse All Books",
+                    action: onBrowseLibrary
+                )
+            } else if filteredEntries.isEmpty {
+                MoonReaderEmptyState(
+                    title: "No Matching Recent Books",
+                    systemImage: "magnifyingglass",
+                    message: "Try a different search term.",
+                    actionTitle: "Clear Search",
+                    action: { searchText = "" }
                 )
             } else {
-                List(entries, id: \.book.id) { entry in
-                    BookListRow(
-                        book: entry.book,
-                        progressFraction: entry.progressFraction,
-                        secondaryDetail: MoonReaderFormatters.readingDuration(seconds: entry.totalSeconds),
-                        isSelected: selectedBookID == entry.book.id,
-                        actionTitle: "Continue",
-                        onSelect: { selectedBookID = entry.book.id },
-                        onOpen: { onOpenBook(entry.book) }
+                LibraryBooksCollectionView(
+                    books: filteredEntries.map(\.book),
+                    progressByBookID: progressByBookID,
+                    secondaryDetailsByBookID: durationDetails,
+                    viewMode: viewMode,
+                    actionTitle: "Continue",
+                    selectedBookID: $selectedBookID,
+                    onOpenBook: onOpenBook
+                ) { book in
+                    BookContextMenuContent(
+                        book: book,
+                        collections: collections,
+                        collectionOverlay: .shared,
+                        onOpenBook: onOpenBook,
+                        onOpenInNewWindow: onOpenInNewWindow,
+                        onAddToCollection: onAddToCollection,
+                        onManageTags: onManageTags,
+                        onRemoveBook: onRemoveBook
                     )
                 }
-                .listStyle(.inset)
             }
         }
         .navigationTitle("Recently Read")
-        .navigationSubtitle("\(entries.count) \(entries.count == 1 ? "book" : "books")")
+        .navigationSubtitle("\(filteredEntries.count) \(filteredEntries.count == 1 ? "book" : "books")")
     }
 }
 
 struct FinishedBooksView: View {
     let entries: [ReadingHistoryEntry]
+    let collections: [CollectionRecord]
+    let progressByBookID: [String: Double]
+    @Binding var searchText: String
+    @Binding var viewMode: LibraryViewMode
     @Binding var selectedBookID: String?
+
     let onOpenBook: (BookRecord) -> Void
+    var onOpenInNewWindow: ((BookRecord) -> Void)? = nil
+    let onAddToCollection: (BookRecord, CollectionRecord) -> Void
+    let onManageTags: (BookRecord) -> Void
+    let onRemoveBook: (BookRecord) -> Void
     let onBrowseLibrary: () -> Void
 
     private var finishedEntries: [ReadingHistoryEntry] {
-        entries.filter { $0.progressFraction >= 0.99 }
+        let base = entries.filter { entry in
+            let progress = progressByBookID[entry.book.id] ?? entry.progressFraction
+            return MoonReaderFormatters.isFinished(progressFraction: progress)
+        }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return base }
+        return base.filter { entry in
+            entry.book.title.localizedCaseInsensitiveContains(query)
+                || (entry.book.author?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    private var durationDetails: [String: String] {
+        var map: [String: String] = [:]
+        for entry in finishedEntries where entry.totalSeconds > 0 {
+            map[entry.book.id] = MoonReaderFormatters.readingDuration(seconds: entry.totalSeconds)
+        }
+        return map
     }
 
     var body: some View {
         Group {
-            if finishedEntries.isEmpty {
+            if entries.filter({ MoonReaderFormatters.isFinished(progressFraction: progressByBookID[$0.book.id] ?? $0.progressFraction) }).isEmpty {
                 MoonReaderEmptyState(
                     title: "No Finished Books Yet",
                     systemImage: "checkmark.circle",
@@ -274,19 +318,37 @@ struct FinishedBooksView: View {
                     actionTitle: "Browse All Books",
                     action: onBrowseLibrary
                 )
+            } else if finishedEntries.isEmpty {
+                MoonReaderEmptyState(
+                    title: "No Matching Finished Books",
+                    systemImage: "magnifyingglass",
+                    message: "Try a different search term.",
+                    actionTitle: "Clear Search",
+                    action: { searchText = "" }
+                )
             } else {
-                List(finishedEntries, id: \.book.id) { entry in
-                    BookListRow(
-                        book: entry.book,
-                        progressFraction: 1.0,
-                        secondaryDetail: MoonReaderFormatters.readingDuration(seconds: entry.totalSeconds),
-                        isSelected: selectedBookID == entry.book.id,
-                        actionTitle: "Read Again",
-                        onSelect: { selectedBookID = entry.book.id },
-                        onOpen: { onOpenBook(entry.book) }
+                LibraryBooksCollectionView(
+                    books: finishedEntries.map(\.book),
+                    progressByBookID: Dictionary(
+                        uniqueKeysWithValues: finishedEntries.map { ($0.book.id, 1.0) }
+                    ),
+                    secondaryDetailsByBookID: durationDetails,
+                    viewMode: viewMode,
+                    actionTitle: "Read Again",
+                    selectedBookID: $selectedBookID,
+                    onOpenBook: onOpenBook
+                ) { book in
+                    BookContextMenuContent(
+                        book: book,
+                        collections: collections,
+                        collectionOverlay: .shared,
+                        onOpenBook: onOpenBook,
+                        onOpenInNewWindow: onOpenInNewWindow,
+                        onAddToCollection: onAddToCollection,
+                        onManageTags: onManageTags,
+                        onRemoveBook: onRemoveBook
                     )
                 }
-                .listStyle(.inset)
             }
         }
         .navigationTitle("Finished")

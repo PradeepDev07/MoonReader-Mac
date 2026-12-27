@@ -1,5 +1,4 @@
 import MoonReaderCore
-import PDFKit
 import XCTest
 @testable import MoonReader
 
@@ -71,32 +70,9 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(MoonReaderFormatters.readingDuration(seconds: 5400), "1h 30m")
     }
 
-    func testPDFDisplayLayoutAndInkBoundingRect() {
-        XCTAssertEqual(PDFReaderDisplayLayout.singleContinuous.pdfDisplayMode, .singlePageContinuous)
-        XCTAssertEqual(PDFReaderDisplayLayout.twoUp.pdfDisplayMode, .twoUp)
-
-        let rect = PDFGeometryHelpers.boundingRect(for: [
-            PdfPoint(x: 10, y: 20),
-            PdfPoint(x: 40, y: 55),
-        ])
-        XCTAssertNotNil(rect)
-        XCTAssertEqual(rect?.x ?? 0, 8, accuracy: 0.001)
-        XCTAssertEqual(rect?.y ?? 0, 18, accuracy: 0.001)
-        XCTAssertEqual(rect?.width ?? 0, 34, accuracy: 0.001)
-        XCTAssertEqual(rect?.height ?? 0, 39, accuracy: 0.001)
-    }
-
-    func testAdditionalFormatDisplayNamesAndCBZSpreadLogic() {
-        XCTAssertEqual(BookFormat.cbz.displayName, "CBZ")
-        XCTAssertEqual(BookFormat.fb2.displayName, "FB2")
-        XCTAssertEqual(BookFormat.rtf.displayName, "RTF")
-        XCTAssertEqual(BookFormat.docx.displayName, "DOCX")
-        XCTAssertEqual(BookFormat.odt.displayName, "ODT")
-
-        XCTAssertEqual(CBZSpreadHelper.pageIndices(currentIndex: 0, twoPageMode: true, totalPages: 5), [0, 1])
-        XCTAssertEqual(CBZSpreadHelper.pageIndices(currentIndex: 4, twoPageMode: true, totalPages: 5), [4])
-        XCTAssertEqual(CBZSpreadHelper.step(from: 0, delta: 1, twoPageMode: true, totalPages: 5), 2)
-        XCTAssertEqual(CBZSpreadHelper.step(from: 2, delta: -1, twoPageMode: true, totalPages: 5), 0)
+    func testEPUBOnlyDisplayHelpers() {
+        XCTAssertEqual(BookFormat.epub.displayName, "EPUB")
+        XCTAssertEqual(MoonReaderFormatters.symbol(for: .epub), "book.closed")
     }
 
     func testSpeechChunkingDictionaryNormalizationAndOfflineTranslationGate() async {
@@ -335,5 +311,174 @@ final class SmokeTests: XCTestCase {
         XCTAssertFalse(applyJS.contains("Currently being read aloud"))
         XCTAssertTrue(EPUBSpeechScripts.clearHighlightScript.contains("normalize()"))
         XCTAssertTrue(EPUBSpeechScripts.updateHighlightStyleScript(backgroundCSS: "rgba(1, 2, 3, 0.5)", foregroundCSS: "#FFFFFF").contains("mark.style.backgroundColor"))
+    }
+
+    func testPhase2FoundationTokensExtendedPreferencesAndErrorFormatting() {
+        XCTAssertFalse(MoonReaderFormatters.isFinished(progressFraction: 0.97))
+        XCTAssertTrue(MoonReaderFormatters.isFinished(progressFraction: 0.98))
+        XCTAssertTrue(MoonReaderFormatters.isFinished(progressFraction: 1.0))
+
+        XCTAssertNil(MoonReaderMotion.quickTransition(reduceMotion: true))
+        XCTAssertNotNil(MoonReaderMotion.quickTransition(reduceMotion: false))
+        XCTAssertNil(MoonReaderMotion.layoutTransition(reduceMotion: true))
+        XCTAssertNotNil(MoonReaderMotion.layoutTransition(reduceMotion: false))
+
+        let coreMsg = MoonReaderErrorFormatter.message(for: CoreError.InvalidInput("Bad EPUB archive"))
+        XCTAssertEqual(coreMsg, "Bad EPUB archive")
+
+        let suiteName = "moonreader.extprefs.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = BookExtendedPreferencesStore(defaults: defaults)
+        XCTAssertEqual(store.load(bookID: "missing-book"), .default)
+
+        // Corrupted payload falls back safely to defaults.
+        defaults.set(Data("not-json".utf8), forKey: "moonreader.bookExtendedPreferences.corrupt")
+        XCTAssertEqual(store.load(bookID: "corrupt"), .default)
+
+        // Out-of-range values clamp safely on save/load.
+        let custom = BookExtendedPreferences(
+            usePublisherFormatting: true,
+            textAlignmentRaw: "Justify",
+            paragraphSpacingEm: 9.0,
+            brightness: 0.1
+        )
+        store.save(custom, bookID: "book-ext-1")
+        let loaded = store.load(bookID: "book-ext-1")
+        XCTAssertTrue(loaded.usePublisherFormatting)
+        XCTAssertEqual(loaded.textAlignmentRaw, "Justify")
+        XCTAssertEqual(loaded.paragraphSpacingEm, 1.60, accuracy: 0.001)
+        XCTAssertEqual(loaded.brightness, 0.55, accuracy: 0.001)
+    }
+
+    func testPhase3CollectionsOverlayAndSmartRuleValidation() {
+        let suiteName = "moonreader.phase3.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let overlay = UserCollectionOverlayStore(defaults: defaults)
+        let c1 = CollectionRecord(id: "col-1", name: "Fiction", createdAt: 10)
+        let c2 = CollectionRecord(id: "col-2", name: "History", createdAt: 20)
+
+        overlay.rename(collectionID: "col-1", to: "Zebra Classics")
+        XCTAssertEqual(overlay.displayName(for: c1), "Zebra Classics")
+        let sortedVisible = overlay.visibleCollections(from: [c1, c2])
+        XCTAssertEqual(sortedVisible.map(\.id), ["col-2", "col-1"])
+
+        overlay.hide(collectionID: "col-2")
+        XCTAssertEqual(overlay.visibleCollections(from: [c1, c2]).map(\.id), ["col-1"])
+
+        overlay.unhide(collectionID: "col-2", displayName: "Ancient History")
+        XCTAssertEqual(overlay.visibleCollections(from: [c1, c2]).map(\.id), ["col-2", "col-1"])
+        XCTAssertEqual(overlay.displayName(for: c2), "Ancient History")
+
+        XCTAssertNotNil(SmartCollectionValidation.validate(name: "   ", existingNames: ["Unread"]))
+        XCTAssertNotNil(SmartCollectionValidation.validate(name: "unread", existingNames: ["Unread"]))
+        XCTAssertNil(SmartCollectionValidation.validate(name: "Sci-Fi", existingNames: ["Unread"]))
+
+        XCTAssertTrue(NavigationItem.library.supportsSearch)
+        XCTAssertTrue(NavigationItem.collections.supportsSearch)
+        XCTAssertFalse(NavigationItem.statistics.supportsSearch)
+        XCTAssertFalse(NavigationItem.settings.supportsSearch)
+        XCTAssertFalse(NavigationItem.catalogs.supportsSearch)
+    }
+
+    func testPhase4EPUBPersistencePreservesFontAndAtomicAnnotationsRecovery() throws {
+        // 1. Publisher formatting must never overwrite the user's chosen custom font.
+        var appearance = EPUBReaderAppearance()
+        appearance.fontFamily = .serif
+        appearance.usePublisherFormatting = true
+        appearance.textAlignment = .justify
+        appearance.paragraphSpacingEm = 1.25
+        appearance.brightness = 0.85
+
+        let corePrefs = appearance.toCorePreferences(bookId: "epub-1")
+        XCTAssertEqual(corePrefs.fontFamily, EPUBFontFamily.serif.rawValue)
+
+        let ext = appearance.toExtendedPreferences()
+        let restored = EPUBReaderAppearance(corePreferences: corePrefs, extendedPreferences: ext)
+        XCTAssertEqual(restored.fontFamily, .serif)
+        XCTAssertTrue(restored.usePublisherFormatting)
+        XCTAssertEqual(restored.textAlignment, .justify)
+        XCTAssertEqual(restored.paragraphSpacingEm, 1.25, accuracy: 0.001)
+        XCTAssertEqual(restored.brightness, 0.85, accuracy: 0.001)
+
+        // 2. Atomic EPUBAnnotationsStore persistence + .bak corruption recovery.
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("moonreader-annotations-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = EPUBAnnotationsStore(directoryURL: tempDir)
+        let a1 = EPUBAnnotation(
+            id: "ann-1",
+            bookId: "epub-1",
+            chapterHref: "ch1.xhtml",
+            chapterTitle: "Chapter 1",
+            spineIndex: 0,
+            quote: "The lantern glowed across the harbor.",
+            prefixContext: "At dusk, ",
+            suffixContext: " Her footsteps",
+            anchor: "/0/2",
+            scrollFraction: 0.25,
+            color: .amber,
+            note: "Opening motif",
+            createdAt: 100,
+            updatedAt: 100
+        )
+        let a2 = EPUBAnnotation(
+            id: "ann-2",
+            bookId: "epub-1",
+            chapterHref: "ch2.xhtml",
+            chapterTitle: "Chapter 2",
+            spineIndex: 1,
+            quote: "Salt spray clung to the brass astrolabe.",
+            prefixContext: "",
+            suffixContext: "",
+            anchor: "/0/4",
+            scrollFraction: 0.50,
+            color: .sage,
+            note: "",
+            createdAt: 200,
+            updatedAt: 200
+        )
+
+        try store.save([a1], bookID: "epub-1")
+        try store.save([a1, a2], bookID: "epub-1")
+        let loaded = store.load(bookID: "epub-1")
+        XCTAssertEqual(loaded.count, 2)
+        XCTAssertEqual(loaded.first?.id, "ann-2")
+
+        // Corrupt primary JSON; store should quarantine it and recover cleanly from .bak.
+        let primaryURL = tempDir.appendingPathComponent("epub-1.json")
+        try Data("{corrupt".utf8).write(to: primaryURL, options: .atomic)
+        let recovered = store.load(bookID: "epub-1")
+        XCTAssertEqual(recovered.count, 1)
+        XCTAssertEqual(recovered.first?.id, "ann-1")
+
+        let renderJS = EPUBAnnotationScripts.renderHighlightsScript(annotations: recovered, theme: .sepia)
+        XCTAssertTrue(renderJS.contains("data-moonreader-annotation"))
+        XCTAssertTrue(renderJS.contains("The lantern glowed across the harbor."))
+    }
+
+    func testPhase5StatisticsDatesAndSettingsCategories() {
+        XCTAssertEqual(SettingsCategory.allCases.count, 5)
+        for category in SettingsCategory.allCases {
+            XCTAssertFalse(category.rawValue.isEmpty)
+            XCTAssertFalse(category.symbol.isEmpty)
+        }
+
+        // Verify UTC calendar date buckets map to weekday+day labels without D-13 jargon.
+        let dec26 = DailyReadingBucket(dayEpoch: 1_766_707_200, totalSeconds: 1800, sessions: 2)
+        let dec27 = DailyReadingBucket(dayEpoch: 1_766_793_600, totalSeconds: 900, sessions: 1)
+        let points = ReadingStatisticsPresenter.dayPoints(from: [dec26, dec27])
+        XCTAssertEqual(points.count, 2)
+        XCTAssertFalse(points[0].shortLabel.hasPrefix("D-"))
+        XCTAssertEqual(points[1].shortLabel, "Today")
+        XCTAssertEqual(points[0].minutes, 30.0, accuracy: 0.001)
+        XCTAssertEqual(ReadingStatisticsPresenter.fourteenDayTotalSeconds([dec26, dec27]), 2700)
+        XCTAssertEqual(ReadingStatisticsPresenter.activeDayCount([dec26, dec27]), 2)
+        XCTAssertEqual(ReadingStatisticsPresenter.completionRate(completed: 3, totalBooks: 10), 0.3, accuracy: 0.001)
+        XCTAssertEqual(ReadingStatisticsPresenter.completionRate(completed: 0, totalBooks: 0), 0.0, accuracy: 0.001)
     }
 }

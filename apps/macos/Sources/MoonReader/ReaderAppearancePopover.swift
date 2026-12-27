@@ -34,6 +34,7 @@ struct ReaderAppearancePopover: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .padding(.horizontal, MoonReaderSpacing.lg)
                 .padding(.top, MoonReaderSpacing.md)
             }
@@ -121,25 +122,46 @@ struct ReaderAppearancePopover: View {
                 .accessibilityLabel("Increase text size")
             }
 
-            Picker("Font", selection: $appearance.fontFamily) {
-                ForEach(EPUBFontFamily.allCases) { family in
-                    Text(family.rawValue).tag(family)
+            HStack {
+                Text("Font")
+                    .font(.subheadline)
+                Spacer()
+                Picker("Font", selection: $appearance.fontFamily) {
+                    ForEach(EPUBFontFamily.allCases) { family in
+                        Text(family.rawValue).tag(family)
+                    }
                 }
+                .labelsHidden()
+                .frame(width: 140)
             }
             .disabled(showPublisherToggle && appearance.usePublisherFormatting)
 
-            Picker("Alignment", selection: $appearance.textAlignment) {
-                ForEach(EPUBTextAlignment.allCases) { align in
-                    Text(align.rawValue).tag(align)
+            HStack {
+                Text("Alignment")
+                    .font(.subheadline)
+                Spacer()
+                Picker("Alignment", selection: $appearance.textAlignment) {
+                    ForEach(EPUBTextAlignment.allCases) { align in
+                        Text(align.rawValue).tag(align)
+                    }
                 }
+                .labelsHidden()
+                .frame(width: 140)
             }
             .disabled(showPublisherToggle && appearance.usePublisherFormatting)
 
             if !appearance.layoutMode.isPaged {
-                Picker("Measure", selection: $appearance.pageWidth) {
-                    ForEach(EPUBPageWidth.allCases) { width in
-                        Text(width.rawValue).tag(width)
+                HStack {
+                    Text("Measure")
+                        .font(.subheadline)
+                    Spacer()
+                    Picker("Measure", selection: $appearance.pageWidth) {
+                        ForEach(EPUBPageWidth.allCases) { width in
+                            Text(width.rawValue).tag(width)
+                        }
                     }
+                    .labelsHidden()
+                    .frame(width: 140)
                 }
             }
 
@@ -181,6 +203,8 @@ struct ReaderAppearancePopover: View {
             if showPublisherToggle {
                 Divider()
                 Toggle("Restore Publisher Formatting", isOn: $appearance.usePublisherFormatting)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
                     .font(.subheadline)
             }
         }

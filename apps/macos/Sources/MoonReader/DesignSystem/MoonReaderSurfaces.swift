@@ -16,29 +16,22 @@ struct BookCoverArtwork: View {
                     .scaledToFill()
             } else {
                 ZStack {
-                    LinearGradient(
-                        colors: [
-                            Color.accentColor.opacity(0.16),
-                            MoonReaderColors.subtleFill,
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+                    MoonReaderColors.coverPlaceholderFill
                     VStack(spacing: MoonReaderSpacing.xs) {
                         Image(systemName: MoonReaderFormatters.symbol(for: format))
-                            .font(.system(size: max(16, width * 0.24), weight: .regular))
+                            .font(width >= 90 ? .title2 : .body)
                             .foregroundStyle(.secondary)
                         if width >= 90 {
                             Text(format.displayName)
                                 .font(MoonReaderTypography.badgeMeta)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.tertiary)
                         }
                     }
                 }
             }
         }
         .frame(width: width, height: height)
-        .background(MoonReaderColors.subtleFill)
+        .background(MoonReaderColors.coverPlaceholderFill)
         .clipShape(RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerSmall))
         .overlay(
             RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerSmall)
@@ -48,52 +41,84 @@ struct BookCoverArtwork: View {
     }
 }
 
-struct BookGridCard: View {
+struct BookGridCard<QuickActions: View>: View {
     let book: BookRecord
     let progressFraction: Double?
     let isSelected: Bool
     let onSelect: () -> Void
     let onOpen: () -> Void
+    let hasQuickActions: Bool
+    @ViewBuilder let quickActions: () -> QuickActions
 
     @State private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init(
+        book: BookRecord,
+        progressFraction: Double?,
+        isSelected: Bool,
+        onSelect: @escaping () -> Void,
+        onOpen: @escaping () -> Void,
+        @ViewBuilder quickActions: @escaping () -> QuickActions
+    ) {
+        self.book = book
+        self.progressFraction = progressFraction
+        self.isSelected = isSelected
+        self.onSelect = onSelect
+        self.onOpen = onOpen
+        self.hasQuickActions = QuickActions.self != EmptyView.self
+        self.quickActions = quickActions
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: MoonReaderSpacing.sm) {
-            ZStack(alignment: .bottomTrailing) {
+            ZStack(alignment: .topTrailing) {
                 BookCoverArtwork(
                     coverPath: book.coverPath,
                     format: book.format,
                     width: MoonReaderMetrics.gridCoverWidth,
                     height: MoonReaderMetrics.gridCoverHeight
                 )
-                .shadow(color: .black.opacity(isHovered || isSelected ? 0.20 : 0.10), radius: isHovered ? 8 : 4, y: 2)
+                .shadow(
+                    color: .black.opacity(isHovered || isSelected ? 0.16 : 0.08),
+                    radius: isHovered || isSelected ? 8 : 4,
+                    y: isHovered || isSelected ? 3 : 2
+                )
 
-                if isHovered || isSelected {
-                    Button(action: onOpen) {
-                        Label("Read", systemImage: "book.fill")
+                if hasQuickActions && (isHovered || isSelected) {
+                    Menu {
+                        quickActions()
+                    } label: {
+                        Image(systemName: "ellipsis")
                             .font(.caption.weight(.semibold))
-                            .padding(.horizontal, MoonReaderSpacing.sm)
-                            .padding(.vertical, MoonReaderSpacing.xxs)
+                            .foregroundStyle(.primary)
+                            .frame(width: 24, height: 24)
+                            .background(.regularMaterial, in: Circle())
+                            .overlay(
+                                Circle().stroke(MoonReaderColors.hairlineBorder, lineWidth: 0.75)
+                            )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
                     .padding(MoonReaderSpacing.xs)
+                    .help("Book options")
+                    .accessibilityLabel("Options for \(book.title)")
                 }
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(book.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(MoonReaderTypography.cardTitle)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 Text(subtitleLine)
-                    .font(MoonReaderTypography.captionMeta)
+                    .font(MoonReaderTypography.cardSubtitle)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .frame(width: MoonReaderMetrics.gridCoverWidth, alignment: .leading)
+            .frame(width: MoonReaderMetrics.gridCoverWidth, height: 48, alignment: .topLeading)
 
             if let progressFraction, progressFraction > 0 {
                 ProgressView(value: min(1.0, max(0.0, progressFraction)))
@@ -108,7 +133,7 @@ struct BookGridCard: View {
         .padding(MoonReaderSpacing.sm)
         .background(
             RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
-                .fill(isSelected ? MoonReaderColors.selectedFill : (isHovered ? MoonReaderColors.subtleFill.opacity(0.6) : Color.clear))
+                .fill(isSelected ? MoonReaderColors.selectedFill : (isHovered ? MoonReaderColors.hoverFill : Color.clear))
         )
         .overlay(
             RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
@@ -116,12 +141,12 @@ struct BookGridCard: View {
         )
         .contentShape(Rectangle())
         .onHover { hovering in
-            if reduceMotion {
-                isHovered = hovering
-            } else {
-                withAnimation(.easeInOut(duration: 0.15)) {
+            if let anim = MoonReaderMotion.quickTransition(reduceMotion: reduceMotion) {
+                withAnimation(anim) {
                     isHovered = hovering
                 }
+            } else {
+                isHovered = hovering
             }
         }
         .onTapGesture(count: 2) {
@@ -134,7 +159,7 @@ struct BookGridCard: View {
         )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityTitle)
-        .accessibilityHint("Click to select, double-click or press Read to open.")
+        .accessibilityHint("Click to select, double-click or press Return to open.")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -150,11 +175,29 @@ struct BookGridCard: View {
         if let author = book.author, !author.isEmpty {
             parts.append("by \(author)")
         }
-        parts.append(book.format.displayName)
         if let progressFraction, progressFraction > 0 {
             parts.append("\(Int((progressFraction * 100).rounded())) percent read")
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+extension BookGridCard where QuickActions == EmptyView {
+    init(
+        book: BookRecord,
+        progressFraction: Double?,
+        isSelected: Bool,
+        onSelect: @escaping () -> Void,
+        onOpen: @escaping () -> Void
+    ) {
+        self.init(
+            book: book,
+            progressFraction: progressFraction,
+            isSelected: isSelected,
+            onSelect: onSelect,
+            onOpen: onOpen,
+            quickActions: { EmptyView() }
+        )
     }
 }
 
@@ -167,6 +210,8 @@ struct BookListRow: View {
     let onSelect: () -> Void
     let onOpen: () -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
         HStack(spacing: MoonReaderSpacing.md) {
             BookCoverArtwork(
@@ -178,21 +223,16 @@ struct BookListRow: View {
 
             VStack(alignment: .leading, spacing: MoonReaderSpacing.xxs) {
                 Text(book.title)
-                    .font(MoonReaderTypography.cardTitle)
+                    .font(MoonReaderTypography.listTitle)
                     .lineLimit(1)
 
                 HStack(spacing: MoonReaderSpacing.xs) {
                     if let author = book.author, !author.isEmpty {
                         Text(author)
                             .lineLimit(1)
-                        Text("·")
-                            .foregroundStyle(.tertiary)
+                    } else {
+                        Text(book.format.displayName)
                     }
-                    Text(book.format.displayName)
-                    Text("·")
-                        .foregroundStyle(.tertiary)
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(book.fileSize), countStyle: .file))
-                        .monospacedDigit()
                     if let secondaryDetail, !secondaryDetail.isEmpty {
                         Text("·")
                             .foregroundStyle(.tertiary)
@@ -207,6 +247,7 @@ struct BookListRow: View {
                     HStack(spacing: MoonReaderSpacing.sm) {
                         ProgressView(value: min(1.0, max(0.0, progressFraction)))
                             .frame(maxWidth: 140)
+                            .controlSize(.mini)
                         Text("\(Int((progressFraction * 100).rounded()))%")
                             .font(MoonReaderTypography.numericCaption)
                             .foregroundStyle(.secondary)
@@ -224,9 +265,12 @@ struct BookListRow: View {
         .padding(.horizontal, MoonReaderSpacing.xs)
         .background(
             RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerSmall)
-                .fill(isSelected ? MoonReaderColors.selectedFill : Color.clear)
+                .fill(isSelected ? MoonReaderColors.selectedFill : (isHovered ? MoonReaderColors.hoverFill : Color.clear))
         )
         .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovered = hovering
+        }
         .onTapGesture(count: 2) {
             onOpen()
         }
@@ -236,8 +280,31 @@ struct BookListRow: View {
             }
         )
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(book.title), \(book.format.displayName)")
+        .accessibilityLabel("\(book.title), \(book.author ?? book.format.displayName)")
         .accessibilityHint("Double-click or press \(actionTitle) to open reader.")
+    }
+}
+
+struct FilterChip: View {
+    let title: String
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: MoonReaderSpacing.xxs) {
+            Text(title)
+                .font(MoonReaderTypography.captionMeta)
+                .lineLimit(1)
+            Button(action: onClear) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(MoonReaderTypography.captionMeta)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Clear \(title) filter")
+        }
+        .padding(.horizontal, MoonReaderSpacing.sm)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(MoonReaderColors.badgeSurface))
     }
 }
 
@@ -252,14 +319,17 @@ struct StatMetricTile: View {
                 .font(MoonReaderTypography.captionMeta)
                 .foregroundStyle(.secondary)
             Text(value)
-                .font(.title2.weight(.semibold))
-                .monospacedDigit()
+                .font(MoonReaderTypography.screenTitle.monospacedDigit())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(MoonReaderSpacing.md)
         .background(
             RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
                 .fill(MoonReaderColors.subtleFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
+                .stroke(MoonReaderColors.hairlineBorder, lineWidth: 0.5)
         )
         .accessibilityElement(children: .combine)
     }
@@ -320,32 +390,48 @@ struct MoonReaderEmptyState: View {
     var action: (() -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: MoonReaderSpacing.md) {
-            Image(systemName: systemImage)
-                .font(.system(size: 38, weight: .regular))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
-            Text(title)
-                .font(MoonReaderTypography.screenTitle)
-                .multilineTextAlignment(.center)
-
-            if let message {
-                Text(message)
-                    .font(.body)
+        if #available(macOS 14.0, *) {
+            ContentUnavailableView {
+                Label(title, systemImage: systemImage)
+            } description: {
+                if let message {
+                    Text(message)
+                }
+            } actions: {
+                if let actionTitle, let action {
+                    Button(actionTitle, action: action)
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(spacing: MoonReaderSpacing.md) {
+                Image(systemName: systemImage)
+                    .font(.largeTitle)
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
-            }
+                    .accessibilityHidden(true)
 
-            if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .buttonStyle(.borderedProminent)
-                    .padding(.top, MoonReaderSpacing.xxs)
+                Text(title)
+                    .font(MoonReaderTypography.screenTitle)
+                    .multilineTextAlignment(.center)
+
+                if let message {
+                    Text(message)
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 380)
+                }
+
+                if let actionTitle, let action {
+                    Button(actionTitle, action: action)
+                        .buttonStyle(.borderedProminent)
+                        .padding(.top, MoonReaderSpacing.xxs)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(MoonReaderSpacing.xxl)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(MoonReaderSpacing.xxl)
     }
 }
 
@@ -377,7 +463,7 @@ struct MoonReaderErrorState: View {
     var body: some View {
         VStack(spacing: MoonReaderSpacing.md) {
             Image(systemName: systemImage)
-                .font(.system(size: 36, weight: .regular))
+                .font(.largeTitle)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
 

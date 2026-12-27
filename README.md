@@ -1,22 +1,22 @@
 # MoonReader Mac
 
-A native macOS eBook library and reader, built with SwiftUI and a Rust core.
+A native, EPUB-first macOS eBook library and reader, built with SwiftUI and a Rust core.
 
-> Project status: Phases 0.1–0.9 implemented and CI-tested; `.app` bundle and `.dmg` packaging implemented in `scripts/package-macos.sh` (Developer ID signing and Apple notarization require Apple Developer credentials).
+> Project status: EPUB-first macOS redesign implemented on top of Phases 0.1–1.0 (`crates/moonreader-core` UniFFI ABI preserved; `.app` bundle and `.dmg` packaging in `scripts/package-macos.sh`, with Developer ID signing and Apple notarization requiring Apple Developer credentials).
 
 ## Product direction
 
-- Native macOS interface using SwiftUI and AppKit where appropriate.
-- Rust core for document inspection, metadata, library operations, indexing and persistence.
-- UniFFI as the planned Rust/Swift boundary.
-- WebKit for EPUB content rendering and PDFKit for PDF viewing/annotation.
-- Local-first storage using SQLite. No account or cloud sync is required.
+- Native macOS interface using SwiftUI and AppKit where appropriate, centered on EPUB reading.
+- Rust core for EPUB inspection, metadata, library operations, full-text FTS5 indexing, and persistence.
+- UniFFI as the stable Rust/Swift boundary.
+- WebKit (`WKWebView` with custom `moonreader-epub://` resource scheme and script blocking) for EPUB content rendering.
+- Local-first storage using SQLite plus atomic per-book annotation JSON files. No account or cloud sync is required.
 
 ## Repository layout
 
 - `crates/moonreader-core`: Rust domain/core library.
-- `apps/macos`: Swift Package containing the native macOS shell.
-- `docs`: architecture, roadmap and development guidance.
+- `apps/macos`: Swift Package containing the native macOS EPUB application.
+- `docs`: architecture, roadmap, security, and user documentation.
 - `.github/workflows`: continuous integration.
 
 ## Development prerequisites
@@ -48,7 +48,7 @@ The Swift package builds both a development shell and a packaged `.app`/DMG via 
 
 ## Engineering principles
 
-1. Preserve original imported book files; never silently rewrite them.
+1. Preserve original imported EPUB files; never silently rewrite them.
 2. Treat imported archives and document markup as untrusted input.
 3. Keep normal reading fully offline.
 4. Use stable document locations for bookmarks and annotations, not page numbers alone.

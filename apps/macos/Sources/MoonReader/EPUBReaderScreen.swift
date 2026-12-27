@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import MoonReaderCore
 import SwiftUI
 import WebKit
@@ -6,9 +7,19 @@ import WebKit
 private enum ReaderSidebarTab: String, CaseIterable, Identifiable {
     case contents = "Contents"
     case bookmarks = "Bookmarks"
+    case annotations = "Notes"
     case search = "Search"
 
     var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .contents: "list.bullet"
+        case .bookmarks: "bookmark"
+        case .annotations: "highlighter"
+        case .search: "magnifyingglass"
+        }
+    }
 }
 
 private final class WebViewControllerBridge: ObservableObject {
@@ -35,6 +46,8 @@ struct EPUBReaderScreen: View {
     @State private var typographyInitialTab = 0
     @State private var showToolsPopover = false
     @State private var hasLoadedPreferences = false
+    @State private var isDistractionFree = false
+    @State private var isHoveringDistractionFreeReveal = false
 
     @State private var currentLocation = EPUBLocationSnapshot(
         anchor: "/0",
@@ -43,6 +56,10 @@ struct EPUBReaderScreen: View {
     )
     @State private var restoreTarget: EPUBLocationRestoreTarget?
     @State private var bookmarks: [ReaderBookmark] = []
+    @State private var annotations: [EPUBAnnotation] = []
+    @State private var annotationFilterColor: EPUBHighlightColor?
+    @State private var editingAnnotation: EPUBAnnotation?
+    @State private var hasTextSelection = false
     @State private var searchQuery = ""
     @State private var searchResults: [EpubSearchMatch] = []
     @State private var isSearching = false
@@ -53,6 +70,8 @@ struct EPUBReaderScreen: View {
     @StateObject private var webBridge = WebViewControllerBridge()
     @StateObject private var speech = SpeechService()
     @StateObject private var highlightStore: HighlightAppearanceStore
+
+    private let checkpointTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
     init(book: BookRecord, onBackToLibrary: @escaping () -> Void) {
         self.book = book
@@ -99,10 +118,13 @@ struct EPUBReaderScreen: View {
             Group {
                 if let contents, let chapterHref = selectedHref {
                     VStack(spacing: 0) {
-                        readerControls(contents: contents)
-                        Divider()
+                        if !isDistractionFree {
+                            readerControls(contents: contents)
+                            Divider()
+                        }
+
                         HStack(spacing: 0) {
-                            if showSidebar {
+                            if showSidebar && !isDistractionFree {
                                 sidebarPanel(contents: contents)
                                     .frame(
                                         minWidth: isCompact ? 200 : MoonReaderMetrics.readerSidebarMinWidth,
@@ -112,7 +134,8 @@ struct EPUBReaderScreen: View {
                                     .background(MoonReaderColors.sidebarSurface)
                                 Divider()
                             }
-                            ZStack {
+
+                            ZStack(alignment: .top) {
                                 EPUBWebView(
                                     filePath: book.filePath,
                                     resourcePath: chapterHref,
@@ -123,10 +146,18 @@ struct EPUBReaderScreen: View {
                                         currentLocation = snapshot
                                         persistPosition(chapterHref: chapterHref, snapshot: snapshot)
                                     },
+                                    onSelectionChanged: { selected in
+                                        if let anim = MoonReaderMotion.quickTransition(reduceMotion: reduceMotion) {
+                                            withAnimation(anim) { hasTextSelection = selected }
+                                        } else {
+                                            hasTextSelection = selected
+                                        }
+                                    },
                                     onPageBoundary: { delta in
                                         moveChapter(by: delta, contents: contents, enterFromEnd: delta < 0)
                                     },
                                     onChapterLoaded: {
+                                        syncChapterAnnotations()
                                         if pendingChapterAutoSpeak {
                                             pendingChapterAutoSpeak = false
                                             startReadAloudFromChapter(fromTop: true)
@@ -139,6 +170,14 @@ struct EPUBReaderScreen: View {
                                         .opacity(max(0, min(0.55, 1.0 - appearance.brightness)))
                                         .allowsHitTesting(false)
                                 }
+
+                                if isDistractionFree {
+                                    distractionFreeTopRevealOverlay
+                                }
+
+                                if hasTextSelection && !isDistractionFree {
+                                    selectionAnnotationBar
+                                }
                             }
                         }
 
@@ -149,6 +188,9 @@ struct EPUBReaderScreen: View {
                                 isCompact: isCompact,
                                 activeHighlightHex: highlightStore.activeAppearance.highlightHex,
                                 onOpenHighlightSettings: {
+                                    if isDistractionFree {
+                                        setDistractionFree(false)
+                                    }
                                     typographyInitialTab = 1
                                     showTypographyPopover = true
                                 },
@@ -156,9 +198,25 @@ struct EPUBReaderScreen: View {
                             )
                         }
 
-                        Divider()
-                        readerStatusBar(contents: contents)
+                        if !isDistractionFree {
+                            Divider()
+                            readerStatusBar(contents: contents)
+                        }
                     }
+                    .background(
+                        EPUBReaderKeyboardMonitor(
+                            isEnabled: true,
+                            onStepPage: { delta in
+                                stepPageOrChapter(delta: delta, contents: contents)
+                            },
+                            onToggleDistractionFree: {
+                                setDistractionFree(!isDistractionFree)
+                            },
+                            onEscape: {
+                                handleEscapeKey()
+                            }
+                        )
+                    )
                 } else if let errorMessage {
                     VStack(spacing: 0) {
                         minimalBackToolbar
@@ -167,7 +225,7 @@ struct EPUBReaderScreen: View {
                             title: "Could Not Open EPUB",
                             message: errorMessage,
                             systemImage: "book.closed",
-                            retryTitle: "Back to Library",
+                            retryTitle: "Back",
                             retryAction: exitReader
                         )
                     }
@@ -204,10 +262,20 @@ struct EPUBReaderScreen: View {
             stopReadAloud()
             finishReadingSession()
         }
+        .onReceive(checkpointTimer) { _ in
+            guard contents != nil else { return }
+            finishReadingSession()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .moonReaderToggleDistractionFreeRequested)) { _ in
+            guard contents != nil else { return }
+            setDistractionFree(!isDistractionFree)
+        }
         .onChange(of: appearance) { newValue in
             guard hasLoadedPreferences else { return }
             _ = try? saveBookPreferences(prefs: newValue.toCorePreferences(bookId: book.id))
+            BookExtendedPreferencesStore.shared.save(newValue.toExtendedPreferences(), bookID: book.id)
             syncHighlightStyleOnly()
+            syncChapterAnnotations()
         }
         .onChange(of: speech.activeHighlight) { newHighlight in
             if let newHighlight {
@@ -222,17 +290,70 @@ struct EPUBReaderScreen: View {
         .onChange(of: highlightStore.bookOverride) { _ in
             syncHighlightStyleOnly()
         }
+        .sheet(item: $editingAnnotation) { annotation in
+            EPUBAnnotationNoteSheet(
+                annotation: annotation,
+                onSave: { updatedNote, updatedColor in
+                    updateAnnotation(annotation, note: updatedNote, color: updatedColor)
+                },
+                onDelete: {
+                    deleteAnnotation(annotation)
+                }
+            )
+        }
+        .moonReaderErrorAlert(title: "Reader Error", message: $errorMessage)
+    }
+
+    private var distractionFreeTopRevealOverlay: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                Color.clear
+                    .frame(height: 52)
+                    .contentShape(Rectangle())
+
+                if isHoveringDistractionFreeReveal {
+                    HStack(spacing: MoonReaderSpacing.sm) {
+                        ReaderBackButton(isCompact: false, action: exitReader)
+                        Divider().frame(height: 16)
+                        Text(currentChapterTitle)
+                            .font(MoonReaderTypography.captionMeta)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: 220)
+                        Divider().frame(height: 16)
+                        Button("Show Controls") {
+                            setDistractionFree(false)
+                        }
+                        .buttonStyle(.borderless)
+                        .font(MoonReaderTypography.captionMeta.weight(.medium))
+                        .help("Show toolbar and status bar (⇧⌘F or Esc)")
+                    }
+                    .padding(.horizontal, MoonReaderSpacing.md)
+                    .padding(.vertical, MoonReaderSpacing.xs)
+                    .moonReaderFloatingChrome(cornerRadius: MoonReaderMetrics.cornerLarge)
+                    .padding(.top, MoonReaderSpacing.md)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+            .onHover { hovering in
+                if let anim = MoonReaderMotion.quickTransition(reduceMotion: reduceMotion) {
+                    withAnimation(anim) {
+                        isHoveringDistractionFreeReveal = hovering
+                    }
+                } else {
+                    isHoveringDistractionFreeReveal = hovering
+                }
+            }
+            Spacer(minLength: 0)
+        }
     }
 
     private var minimalBackToolbar: some View {
         ReaderToolbarBar {
-            ToolbarPillButton("Library", systemImage: "chevron.left", helpText: "Back to Library (Esc)") {
-                exitReader()
-            }
-            .keyboardShortcut(.escape, modifiers: [])
+            ReaderBackButton(isCompact: isCompact, action: exitReader)
         } center: {
             Text(book.title)
-                .font(.headline)
+                .font(MoonReaderTypography.listTitle)
                 .lineLimit(1)
         } trailing: {
             EmptyView()
@@ -241,7 +362,7 @@ struct EPUBReaderScreen: View {
 
     private func readerStatusBar(contents: EpubContents) -> some View {
         var details: [String] = []
-        if appearance.layoutMode.isPaged {
+        if effectiveAppearance.layoutMode.isPaged {
             details.append("Page \(currentLocation.pageIndex + 1) of \(max(1, currentLocation.pageCount))")
         }
         details.append("\(Int((overallProgressFraction * 100).rounded()))% complete")
@@ -254,10 +375,14 @@ struct EPUBReaderScreen: View {
         VStack(spacing: 0) {
             Picker("Sidebar", selection: $sidebarTab) {
                 ForEach(ReaderSidebarTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
+                    Image(systemName: tab.symbol)
+                        .help(tab.rawValue)
+                        .accessibilityLabel(tab.rawValue)
+                        .tag(tab)
                 }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
             .padding(MoonReaderSpacing.sm)
             Divider()
 
@@ -292,8 +417,190 @@ struct EPUBReaderScreen: View {
                 }
             case .bookmarks:
                 bookmarksPanel
+            case .annotations:
+                annotationsPanel
             case .search:
                 searchPanel
+            }
+        }
+    }
+
+    private var selectionAnnotationBar: some View {
+        VStack {
+            Spacer()
+            HStack(spacing: MoonReaderSpacing.sm) {
+                ForEach(EPUBHighlightColor.allCases) { color in
+                    Button {
+                        createAnnotationFromSelection(color: color, openNoteEditor: false)
+                    } label: {
+                        Circle()
+                            .fill(color.swatchColor)
+                            .frame(width: 18, height: 18)
+                            .overlay(
+                                Circle().stroke(Color.primary.opacity(0.22), lineWidth: 0.75)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Highlight in \(color.rawValue)")
+                    .accessibilityLabel("Highlight selection in \(color.rawValue)")
+                }
+
+                Divider().frame(height: 16)
+
+                Button {
+                    createAnnotationFromSelection(color: .amber, openNoteEditor: true)
+                } label: {
+                    Label("Add Note", systemImage: "note.text.badge.plus")
+                        .font(MoonReaderTypography.captionMeta.weight(.medium))
+                }
+                .buttonStyle(.borderless)
+                .help("Highlight and attach a note")
+
+                Button {
+                    showToolsPopover = true
+                } label: {
+                    Label("Define", systemImage: "character.book.closed")
+                        .font(MoonReaderTypography.captionMeta.weight(.medium))
+                }
+                .buttonStyle(.borderless)
+                .help("Look up in offline dictionary")
+            }
+            .padding(.horizontal, MoonReaderSpacing.md)
+            .padding(.vertical, MoonReaderSpacing.xs)
+            .moonReaderFloatingChrome(cornerRadius: MoonReaderMetrics.cornerLarge)
+            .padding(.bottom, MoonReaderSpacing.lg)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+        }
+    }
+
+    private var filteredAnnotations: [EPUBAnnotation] {
+        guard let annotationFilterColor else { return annotations }
+        return annotations.filter { $0.color == annotationFilterColor }
+    }
+
+    private var annotationsPanel: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: MoonReaderSpacing.xs) {
+                HStack {
+                    Text("\(annotations.count) \(annotations.count == 1 ? "note" : "notes")")
+                        .font(MoonReaderTypography.numericCaption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if hasTextSelection {
+                        Button("Highlight Selection") {
+                            createAnnotationFromSelection(color: .amber, openNoteEditor: false)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
+                HStack(spacing: MoonReaderSpacing.xs) {
+                    Button {
+                        annotationFilterColor = nil
+                    } label: {
+                        Text("All")
+                            .font(MoonReaderTypography.badgeMeta)
+                            .padding(.horizontal, MoonReaderSpacing.xs)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule().fill(
+                                    annotationFilterColor == nil
+                                        ? MoonReaderColors.selectedFill
+                                        : MoonReaderColors.badgeSurface
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+
+                    ForEach(EPUBHighlightColor.allCases) { color in
+                        Button {
+                            annotationFilterColor = (annotationFilterColor == color) ? nil : color
+                        } label: {
+                            Circle()
+                                .fill(color.swatchColor)
+                                .frame(width: 14, height: 14)
+                                .overlay(
+                                    Circle().stroke(
+                                        annotationFilterColor == color ? Color.accentColor : Color.clear,
+                                        lineWidth: 2
+                                    )
+                                    .padding(-2)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Filter by \(color.rawValue)")
+                        .accessibilityLabel("Filter annotations by \(color.rawValue)")
+                    }
+                    Spacer()
+                }
+            }
+            .padding(.horizontal, MoonReaderSpacing.md)
+            .padding(.vertical, MoonReaderSpacing.sm)
+            Divider()
+
+            if annotations.isEmpty {
+                MoonReaderEmptyState(
+                    title: "No Highlights or Notes",
+                    systemImage: "highlighter",
+                    message: "Select text in any chapter to highlight passages in four colors or attach notes."
+                )
+            } else if filteredAnnotations.isEmpty {
+                MoonReaderEmptyState(
+                    title: "No Matching Notes",
+                    systemImage: "line.3.horizontal.decrease.circle",
+                    message: "No annotations in the selected highlight color.",
+                    actionTitle: "Show All",
+                    action: { annotationFilterColor = nil }
+                )
+            } else {
+                List(filteredAnnotations, id: \.id) { item in
+                    VStack(alignment: .leading, spacing: MoonReaderSpacing.xxs) {
+                        HStack(spacing: MoonReaderSpacing.xs) {
+                            Circle()
+                                .fill(item.color.swatchColor)
+                                .frame(width: 8, height: 8)
+                            Text(item.chapterTitle)
+                                .font(MoonReaderTypography.badgeMeta)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Text("“\(item.quote)”")
+                            .font(MoonReaderTypography.captionMeta)
+                            .lineLimit(3)
+                        if !item.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(item.note)
+                                .font(MoonReaderTypography.captionMeta.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        navigateToChapter(item.chapterHref, target: .annotation(item))
+                    }
+                    .contextMenu {
+                        Button("Jump to Passage") {
+                            navigateToChapter(item.chapterHref, target: .annotation(item))
+                        }
+                        Button("Edit Note…") {
+                            editingAnnotation = item
+                        }
+                        Menu("Highlight Color") {
+                            ForEach(EPUBHighlightColor.allCases) { color in
+                                Button(color.rawValue) {
+                                    updateAnnotation(item, note: item.note, color: color)
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("Delete Annotation", role: .destructive) {
+                            deleteAnnotation(item)
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
             }
         }
     }
@@ -301,8 +608,8 @@ struct EPUBReaderScreen: View {
     private var bookmarksPanel: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("\(bookmarks.count) bookmarks")
-                    .font(.caption)
+                Text("\(bookmarks.count) \(bookmarks.count == 1 ? "bookmark" : "bookmarks")")
+                    .font(MoonReaderTypography.numericCaption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Add Here") {
@@ -310,25 +617,25 @@ struct EPUBReaderScreen: View {
                 }
                 .controlSize(.small)
             }
-            .padding(10)
+            .padding(.horizontal, MoonReaderSpacing.md)
+            .padding(.vertical, MoonReaderSpacing.sm)
             Divider()
 
             if bookmarks.isEmpty {
-                Text("Press Add Here or ⌘B to bookmark this spot.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderEmptyState(
+                    title: "No Bookmarks Yet",
+                    systemImage: "bookmark",
+                    message: "Press Add Here or ⌘B to bookmark the current passage."
+                )
             } else {
                 List(bookmarks, id: \.id) { bookmark in
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: MoonReaderSpacing.xxs) {
                         Text(bookmark.title)
-                            .font(.subheadline.weight(.medium))
+                            .font(MoonReaderTypography.cardTitle)
                             .lineLimit(1)
                         if !bookmark.quote.isEmpty {
                             Text(bookmark.quote)
-                                .font(.caption)
+                                .font(MoonReaderTypography.captionMeta)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
                         }
@@ -351,13 +658,14 @@ struct EPUBReaderScreen: View {
                         }
                     }
                 }
+                .listStyle(.sidebar)
             }
         }
     }
 
     private var searchPanel: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(spacing: MoonReaderSpacing.sm) {
+            HStack(spacing: MoonReaderSpacing.xs) {
                 TextField("Search book…", text: $searchQuery)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(performSearch)
@@ -366,28 +674,35 @@ struct EPUBReaderScreen: View {
                 }
                 .disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
             }
-            .padding([.horizontal, .top], 10)
+            .padding([.horizontal, .top], MoonReaderSpacing.md)
 
             if isSearching {
-                ProgressView("Searching…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MoonReaderLoadingState(message: "Searching chapters…")
             } else if searchResults.isEmpty {
-                Text(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                     ? "Enter a word or phrase to search all chapters."
-                     : "No matches found.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                let isEmptyQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                MoonReaderEmptyState(
+                    title: isEmptyQuery ? "Search Full Text" : "No Matches",
+                    systemImage: "magnifyingglass",
+                    message: isEmptyQuery
+                        ? "Enter a word or phrase to search across every chapter."
+                        : "Try a shorter phrase or different spelling."
+                )
             } else {
+                HStack {
+                    Text("\(searchResults.count) \(searchResults.count == 1 ? "match" : "matches")")
+                        .font(MoonReaderTypography.numericCaption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, MoonReaderSpacing.md)
+
                 List(Array(searchResults.enumerated()), id: \.offset) { _, match in
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: MoonReaderSpacing.xxs) {
                         Text(match.chapterTitle)
-                            .font(.caption.weight(.semibold))
+                            .font(MoonReaderTypography.sectionHeader)
                             .foregroundStyle(.secondary)
                         Text(match.snippet)
-                            .font(.caption)
+                            .font(MoonReaderTypography.captionMeta)
                             .lineLimit(3)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -402,6 +717,7 @@ struct EPUBReaderScreen: View {
                         )
                     }
                 }
+                .listStyle(.sidebar)
             }
         }
     }
@@ -409,21 +725,7 @@ struct EPUBReaderScreen: View {
     @ViewBuilder
     private func readerControls(contents: EpubContents) -> some View {
         ReaderToolbarBar {
-            if isCompact {
-                ToolbarIconButton(
-                    title: "Back to Library",
-                    systemImage: "chevron.left",
-                    helpText: "Back to Library (Esc)"
-                ) {
-                    exitReader()
-                }
-                .keyboardShortcut(.escape, modifiers: [])
-            } else {
-                ToolbarPillButton("Library", systemImage: "chevron.left", helpText: "Back to Library (Esc / ⌘[)") {
-                    exitReader()
-                }
-                .keyboardShortcut(.escape, modifiers: [])
-            }
+            ReaderBackButton(isCompact: isCompact, action: exitReader)
 
             ToolbarIconButton(
                 title: "Toggle Sidebar",
@@ -431,7 +733,11 @@ struct EPUBReaderScreen: View {
                 isActive: showSidebar,
                 helpText: "Show or hide contents, bookmarks, and search"
             ) {
-                showSidebar.toggle()
+                if let anim = MoonReaderMotion.layoutTransition(reduceMotion: reduceMotion) {
+                    withAnimation(anim) { showSidebar.toggle() }
+                } else {
+                    showSidebar.toggle()
+                }
             }
 
             Divider()
@@ -446,7 +752,6 @@ struct EPUBReaderScreen: View {
             ) {
                 stepPageOrChapter(delta: -1, contents: contents)
             }
-            .keyboardShortcut(.leftArrow, modifiers: [])
 
             ToolbarIconButton(
                 title: "Next",
@@ -457,7 +762,6 @@ struct EPUBReaderScreen: View {
             ) {
                 stepPageOrChapter(delta: 1, contents: contents)
             }
-            .keyboardShortcut(.rightArrow, modifiers: [])
         } center: {
             Picker("Layout Mode", selection: $appearance.layoutMode) {
                 ForEach(EPUBLayoutMode.allCases) { mode in
@@ -516,7 +820,7 @@ struct EPUBReaderScreen: View {
             ToolbarPillButton(
                 "Aa",
                 isActive: showTypographyPopover,
-                helpText: "Themes, font, text size, spacing, and highlight settings"
+                helpText: "Themes, font, text size, spacing, brightness, and highlight settings"
             ) {
                 typographyInitialTab = 0
                 showTypographyPopover.toggle()
@@ -526,6 +830,12 @@ struct EPUBReaderScreen: View {
             }
 
             Menu {
+                Button("Distraction-Free Reading") {
+                    setDistractionFree(!isDistractionFree)
+                }
+
+                Divider()
+
                 if isCompact {
                     Button("Bookmark Current Spot (⌘B)") {
                         addBookmarkAtCurrentLocation()
@@ -565,6 +875,12 @@ struct EPUBReaderScreen: View {
                 .keyboardShortcut("=", modifiers: [.command])
                 .disabled(appearance.fontScale >= 200)
 
+                Button("Reset Text Size (⌘0)") {
+                    appearance.fontScale = 100
+                }
+                .keyboardShortcut("0", modifiers: [.command])
+                .disabled(appearance.fontScale == 100)
+
                 Divider()
 
                 Toggle("Restore Publisher Formatting", isOn: $appearance.usePublisherFormatting)
@@ -575,7 +891,7 @@ struct EPUBReaderScreen: View {
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(MoonReaderTypography.toolbarControl)
                     .frame(minWidth: MoonReaderMetrics.controlMinHitSize, minHeight: MoonReaderMetrics.controlMinHitSize)
             }
             .menuStyle(.borderlessButton)
@@ -612,6 +928,33 @@ struct EPUBReaderScreen: View {
             highlightStore: highlightStore,
             initialTab: typographyInitialTab
         )
+    }
+
+    private func setDistractionFree(_ enabled: Bool) {
+        isHoveringDistractionFreeReveal = false
+        if let anim = MoonReaderMotion.layoutTransition(reduceMotion: reduceMotion) {
+            withAnimation(anim) {
+                isDistractionFree = enabled
+            }
+        } else {
+            isDistractionFree = enabled
+        }
+    }
+
+    private func handleEscapeKey() {
+        if showTypographyPopover {
+            showTypographyPopover = false
+            return
+        }
+        if showToolsPopover {
+            showToolsPopover = false
+            return
+        }
+        if isDistractionFree {
+            setDistractionFree(false)
+            return
+        }
+        exitReader()
     }
 
     private func exitReader() {
@@ -659,16 +1002,21 @@ struct EPUBReaderScreen: View {
     private func loadPackage() {
         let bookID = book.id
         let filePath = book.filePath
+        let extended = BookExtendedPreferencesStore.shared.load(bookID: bookID)
+        let savedAnnotations = EPUBAnnotationsStore.shared.load(bookID: bookID)
 
         if let prefs = try? getBookPreferences(bookId: bookID) {
-            appearance = EPUBReaderAppearance(corePreferences: prefs)
+            appearance = EPUBReaderAppearance(corePreferences: prefs, extendedPreferences: extended)
         } else {
-            appearance = EPUBReaderAppearance(
+            var base = EPUBReaderAppearance(
                 defaultThemeRaw: defaultThemeRaw,
                 defaultLayoutRaw: defaultLayoutRaw,
                 defaultFontScale: defaultFontScale
             )
+            base.applyExtendedPreferences(extended)
+            appearance = base
         }
+        annotations = savedAnnotations
         hasLoadedPreferences = true
 
         DispatchQueue.global(qos: .userInitiated).async {
@@ -705,7 +1053,7 @@ struct EPUBReaderScreen: View {
                 }
             } catch {
                 DispatchQueue.main.async {
-                    errorMessage = String(describing: error)
+                    errorMessage = MoonReaderErrorFormatter.message(for: error)
                 }
             }
         }
@@ -756,7 +1104,7 @@ struct EPUBReaderScreen: View {
             )
             bookmarks.insert(created, at: 0)
         } catch {
-            errorMessage = String(describing: error)
+            errorMessage = MoonReaderErrorFormatter.message(for: error)
         }
     }
 
@@ -765,8 +1113,98 @@ struct EPUBReaderScreen: View {
             try deleteReaderBookmark(bookmarkId: bookmark.id)
             bookmarks.removeAll { $0.id == bookmark.id }
         } catch {
-            errorMessage = String(describing: error)
+            errorMessage = MoonReaderErrorFormatter.message(for: error)
         }
+    }
+
+    private func createAnnotationFromSelection(color: EPUBHighlightColor, openNoteEditor: Bool) {
+        guard let webView = webBridge.webView, let chapterHref = selectedHref else { return }
+        let chapterTitle = currentChapterTitle
+        let spineIdx = UInt32(max(0, currentChapterIndex))
+        let bookID = book.id
+
+        webView.evaluateJavaScript(EPUBAnnotationScripts.extractSelectionScript, in: nil, in: .defaultClient) { result in
+            guard case .success(let value) = result,
+                  let dict = value as? [String: Any],
+                  let quote = dict["quote"] as? String,
+                  !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                return
+            }
+
+            let prefix = (dict["prefixContext"] as? String) ?? ""
+            let suffix = (dict["suffixContext"] as? String) ?? ""
+            let anchor = (dict["anchor"] as? String) ?? currentLocation.anchor
+            let fraction = (dict["scrollFraction"] as? Double) ?? currentLocation.scrollFraction
+            let now = Int64(Date().timeIntervalSince1970)
+            let created = EPUBAnnotation(
+                id: UUID().uuidString,
+                bookId: bookID,
+                chapterHref: chapterHref,
+                chapterTitle: chapterTitle,
+                spineIndex: spineIdx,
+                quote: quote,
+                prefixContext: prefix,
+                suffixContext: suffix,
+                anchor: anchor,
+                scrollFraction: fraction,
+                color: color,
+                note: "",
+                createdAt: now,
+                updatedAt: now
+            )
+
+            DispatchQueue.main.async {
+                annotations.insert(created, at: 0)
+                do {
+                    try EPUBAnnotationsStore.shared.save(annotations, bookID: bookID)
+                    syncChapterAnnotations()
+                    webView.evaluateJavaScript("window.getSelection()?.removeAllRanges();", in: nil, in: .defaultClient) { _ in }
+                    hasTextSelection = false
+                    if openNoteEditor {
+                        editingAnnotation = created
+                    } else {
+                        sidebarTab = .annotations
+                        showSidebar = true
+                    }
+                } catch {
+                    errorMessage = MoonReaderErrorFormatter.message(for: error)
+                }
+            }
+        }
+    }
+
+    private func updateAnnotation(_ annotation: EPUBAnnotation, note: String, color: EPUBHighlightColor) {
+        guard let idx = annotations.firstIndex(where: { $0.id == annotation.id }) else { return }
+        annotations[idx].note = note
+        annotations[idx].color = color
+        annotations[idx].updatedAt = Int64(Date().timeIntervalSince1970)
+        do {
+            try EPUBAnnotationsStore.shared.save(annotations, bookID: book.id)
+            syncChapterAnnotations()
+        } catch {
+            errorMessage = MoonReaderErrorFormatter.message(for: error)
+        }
+    }
+
+    private func deleteAnnotation(_ annotation: EPUBAnnotation) {
+        annotations.removeAll { $0.id == annotation.id }
+        do {
+            try EPUBAnnotationsStore.shared.save(annotations, bookID: book.id)
+            syncChapterAnnotations()
+        } catch {
+            errorMessage = MoonReaderErrorFormatter.message(for: error)
+        }
+    }
+
+    private func syncChapterAnnotations() {
+        guard let webView = webBridge.webView, let href = selectedHref else { return }
+        let chapterItems = annotations.filter { $0.chapterHref == href }
+        let script = EPUBAnnotationScripts.renderHighlightsScript(
+            annotations: chapterItems,
+            theme: appearance.theme
+        )
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { _ in }
     }
 
     private func performSearch() {
@@ -785,7 +1223,7 @@ struct EPUBReaderScreen: View {
                 case .success(let matches):
                     self.searchResults = matches
                 case .failure(let error):
-                    self.errorMessage = String(describing: error)
+                    self.errorMessage = MoonReaderErrorFormatter.message(for: error)
                 }
             }
         }
@@ -873,6 +1311,227 @@ struct EPUBReaderScreen: View {
     }
 }
 
+private struct EPUBAnnotationNoteSheet: View {
+    let annotation: EPUBAnnotation
+    let onSave: (String, EPUBHighlightColor) -> Void
+    let onDelete: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var noteText: String
+    @State private var selectedColor: EPUBHighlightColor
+
+    init(
+        annotation: EPUBAnnotation,
+        onSave: @escaping (String, EPUBHighlightColor) -> Void,
+        onDelete: @escaping () -> Void
+    ) {
+        self.annotation = annotation
+        self.onSave = onSave
+        self.onDelete = onDelete
+        _noteText = State(initialValue: annotation.note)
+        _selectedColor = State(initialValue: annotation.color)
+    }
+
+    var body: some View {
+        MoonReaderSheetContainer(
+            title: "Passage Note",
+            subtitle: annotation.chapterTitle,
+            minWidth: 440,
+            minHeight: 340
+        ) {
+            VStack(alignment: .leading, spacing: MoonReaderSpacing.md) {
+                Text("“\(annotation.quote)”")
+                    .font(MoonReaderTypography.captionMeta)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .padding(MoonReaderSpacing.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerSmall)
+                            .fill(MoonReaderColors.subtleFill)
+                    )
+
+                HStack(spacing: MoonReaderSpacing.sm) {
+                    Text("Highlight")
+                        .font(MoonReaderTypography.captionMeta)
+                        .foregroundStyle(.secondary)
+                    ForEach(EPUBHighlightColor.allCases) { color in
+                        Button {
+                            selectedColor = color
+                        } label: {
+                            Circle()
+                                .fill(color.swatchColor)
+                                .frame(width: 18, height: 18)
+                                .overlay(
+                                    Circle().stroke(
+                                        selectedColor == color ? Color.accentColor : Color.clear,
+                                        lineWidth: 2
+                                    )
+                                    .padding(-2)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(color.rawValue)
+                    }
+                }
+
+                TextEditor(text: $noteText)
+                    .font(.body)
+                    .padding(MoonReaderSpacing.xs)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerSmall)
+                            .stroke(MoonReaderColors.hairlineBorder, lineWidth: 0.75)
+                    )
+            }
+            .padding(MoonReaderSpacing.lg)
+        } footer: {
+            Button("Delete", role: .destructive) {
+                onDelete()
+                dismiss()
+            }
+            Spacer()
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("Save") {
+                onSave(noteText.trimmingCharacters(in: .whitespacesAndNewlines), selectedColor)
+                dismiss()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+        }
+    }
+}
+
+/// Scoped local keyboard monitor preventing reader shortcuts from colliding with
+/// active search inputs, text fields, or modal sheets.
+private struct EPUBReaderKeyboardMonitor: NSViewRepresentable {
+    let isEnabled: Bool
+    let onStepPage: (Int) -> Void
+    let onToggleDistractionFree: () -> Void
+    let onEscape: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            isEnabled: isEnabled,
+            onStepPage: onStepPage,
+            onToggleDistractionFree: onToggleDistractionFree,
+            onEscape: onEscape
+        )
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.attach(to: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.isEnabled = isEnabled
+        context.coordinator.onStepPage = onStepPage
+        context.coordinator.onToggleDistractionFree = onToggleDistractionFree
+        context.coordinator.onEscape = onEscape
+        context.coordinator.hostView = nsView
+    }
+
+    final class Coordinator {
+        var isEnabled: Bool
+        var onStepPage: (Int) -> Void
+        var onToggleDistractionFree: () -> Void
+        var onEscape: () -> Void
+        weak var hostView: NSView?
+        private var monitor: Any?
+
+        init(
+            isEnabled: Bool,
+            onStepPage: @escaping (Int) -> Void,
+            onToggleDistractionFree: @escaping () -> Void,
+            onEscape: @escaping () -> Void
+        ) {
+            self.isEnabled = isEnabled
+            self.onStepPage = onStepPage
+            self.onToggleDistractionFree = onToggleDistractionFree
+            self.onEscape = onEscape
+        }
+
+        func attach(to view: NSView) {
+            hostView = view
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, self.shouldHandle(event: event) else { return event }
+                let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+
+                // ⇧⌘F toggles distraction-free reading even if WebView is focused.
+                if mods == [.command, .shift],
+                   event.charactersIgnoringModifiers?.lowercased() == "f" {
+                    self.onToggleDistractionFree()
+                    return nil
+                }
+
+                // Never hijack navigation keys while typing in search or text inputs.
+                if self.isEditingTextInput() {
+                    return event
+                }
+
+                if mods.isEmpty {
+                    switch event.keyCode {
+                    case 53: // Escape
+                        self.onEscape()
+                        return nil
+                    case 123, 116: // Left arrow, Page Up
+                        self.onStepPage(-1)
+                        return nil
+                    case 124, 121: // Right arrow, Page Down
+                        self.onStepPage(1)
+                        return nil
+                    case 49: // Space
+                        self.onStepPage(1)
+                        return nil
+                    default:
+                        break
+                    }
+                } else if mods == [.shift], event.keyCode == 49 { // Shift+Space
+                    self.onStepPage(-1)
+                    return nil
+                }
+
+                return event
+            }
+        }
+
+        private func shouldHandle(event: NSEvent) -> Bool {
+            guard isEnabled,
+                  let window = hostView?.window,
+                  window.isKeyWindow,
+                  window.attachedSheet == nil,
+                  event.window === window
+            else { return false }
+            return true
+        }
+
+        private func isEditingTextInput() -> Bool {
+            guard let responder = hostView?.window?.firstResponder else { return false }
+            if responder is NSText || responder is NSTextView {
+                return true
+            }
+            if let view = responder as? NSView {
+                var cursor: NSView? = view
+                while let current = cursor {
+                    if current is NSSearchField || current is NSTextField {
+                        return true
+                    }
+                    cursor = current.superview
+                }
+            }
+            return false
+        }
+
+        deinit {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+    }
+}
+
 private final class ReaderWKWebView: WKWebView {
     var isPagedMode = false
     var onSwipePageTurn: ((Int) -> Void)?
@@ -903,26 +1562,6 @@ private final class ReaderWKWebView: WKWebView {
             onSwipePageTurn?(direction)
         }
     }
-
-    override func keyDown(with event: NSEvent) {
-        if isPagedMode {
-            switch event.keyCode {
-            case 123, 116: // Left arrow, Page Up
-                onSwipePageTurn?(-1)
-                return
-            case 124, 121: // Right arrow, Page Down
-                onSwipePageTurn?(1)
-                return
-            case 49: // Space / Shift+Space
-                let backward = event.modifierFlags.contains(.shift)
-                onSwipePageTurn?(backward ? -1 : 1)
-                return
-            default:
-                break
-            }
-        }
-        super.keyDown(with: event)
-    }
 }
 
 private struct EPUBWebView: NSViewRepresentable {
@@ -932,6 +1571,7 @@ private struct EPUBWebView: NSViewRepresentable {
     let restoreTarget: EPUBLocationRestoreTarget?
     let bridge: WebViewControllerBridge
     let onLocationChanged: (EPUBLocationSnapshot) -> Void
+    let onSelectionChanged: (Bool) -> Void
     let onPageBoundary: (Int) -> Void
     var onChapterLoaded: (() -> Void)? = nil
 
@@ -940,6 +1580,7 @@ private struct EPUBWebView: NSViewRepresentable {
             appearance: appearance,
             restoreTarget: restoreTarget,
             onLocationChanged: onLocationChanged,
+            onSelectionChanged: onSelectionChanged,
             onPageBoundary: onPageBoundary,
             onChapterLoaded: onChapterLoaded
         )
@@ -969,6 +1610,11 @@ private struct EPUBWebView: NSViewRepresentable {
             contentWorld: .defaultClient,
             name: "moonreaderPosition"
         )
+        configuration.userContentController.add(
+            WeakScriptMessageHandler(delegate: context.coordinator),
+            contentWorld: .defaultClient,
+            name: "moonreaderSelection"
+        )
 
         configuration.setURLSchemeHandler(
             EPUBResourceSchemeHandler(filePath: filePath),
@@ -993,6 +1639,7 @@ private struct EPUBWebView: NSViewRepresentable {
         context.coordinator.appearance = appearance
         context.coordinator.restoreTarget = restoreTarget
         context.coordinator.onLocationChanged = onLocationChanged
+        context.coordinator.onSelectionChanged = onSelectionChanged
         context.coordinator.onPageBoundary = onPageBoundary
         context.coordinator.onChapterLoaded = onChapterLoaded
         webView.isPagedMode = appearance.layoutMode.isPaged
@@ -1130,6 +1777,15 @@ private struct EPUBWebView: NSViewRepresentable {
             clearTimeout(timer);
             timer = setTimeout(report, 150);
         });
+        let selTimer = null;
+        document.addEventListener('selectionchange', () => {
+            clearTimeout(selTimer);
+            selTimer = setTimeout(() => {
+                const sel = window.getSelection ? window.getSelection() : null;
+                const hasText = Boolean(sel && !sel.isCollapsed && (sel.toString() || '').trim().length > 0);
+                window.webkit.messageHandlers.moonreaderSelection.postMessage({ hasSelection: hasText });
+            }, 90);
+        });
     })();
     """
 
@@ -1137,6 +1793,7 @@ private struct EPUBWebView: NSViewRepresentable {
         var appearance: EPUBReaderAppearance
         var restoreTarget: EPUBLocationRestoreTarget?
         var onLocationChanged: (EPUBLocationSnapshot) -> Void
+        var onSelectionChanged: (Bool) -> Void
         var onPageBoundary: (Int) -> Void
         var onChapterLoaded: (() -> Void)?
         private var lastAppliedTargetID: UUID?
@@ -1145,12 +1802,14 @@ private struct EPUBWebView: NSViewRepresentable {
             appearance: EPUBReaderAppearance,
             restoreTarget: EPUBLocationRestoreTarget?,
             onLocationChanged: @escaping (EPUBLocationSnapshot) -> Void,
+            onSelectionChanged: @escaping (Bool) -> Void,
             onPageBoundary: @escaping (Int) -> Void,
             onChapterLoaded: (() -> Void)?
         ) {
             self.appearance = appearance
             self.restoreTarget = restoreTarget
             self.onLocationChanged = onLocationChanged
+            self.onSelectionChanged = onSelectionChanged
             self.onPageBoundary = onPageBoundary
             self.onChapterLoaded = onChapterLoaded
         }
@@ -1174,6 +1833,7 @@ private struct EPUBWebView: NSViewRepresentable {
             let anchorLit = EPUBReaderAppearance.javascriptStringLiteral(target.anchor)
             let quoteLit = EPUBReaderAppearance.javascriptStringLiteral(target.quote)
             let queryLit = EPUBReaderAppearance.javascriptStringLiteral(target.searchQuery ?? "")
+            let annotationLit = EPUBReaderAppearance.javascriptStringLiteral(target.annotationID ?? "")
             let startAtLastPage = target.startAtLastPage ? "true" : "false"
             let script = """
             (() => {
@@ -1183,6 +1843,17 @@ private struct EPUBWebView: NSViewRepresentable {
                     document.documentElement.scrollLeft = (pageCount - 1) * stride;
                     if (window.__moonreaderReportState) window.__moonreaderReportState();
                     return;
+                }
+
+                const annotationId = \(annotationLit);
+                if (annotationId) {
+                    const safeId = annotationId.replace(/["\\\\]/g, '');
+                    const mark = document.querySelector('mark[data-moonreader-annotation="' + safeId + '"]');
+                    if (mark) {
+                        mark.scrollIntoView({ block: 'center', inline: 'start' });
+                        if (window.__moonreaderReportState) window.__moonreaderReportState();
+                        return;
+                    }
                 }
 
                 const searchQuery = \(queryLit);
@@ -1265,10 +1936,10 @@ private struct EPUBWebView: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             applyAppearance(to: webView)
+            onChapterLoaded?()
             if let target = restoreTarget, lastAppliedTargetID != target.id {
                 applyRestoreTarget(target, to: webView)
             }
-            onChapterLoaded?()
         }
 
         func webView(
@@ -1285,6 +1956,12 @@ private struct EPUBWebView: NSViewRepresentable {
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
+            if message.name == "moonreaderSelection",
+               let body = message.body as? [String: Any],
+               let hasSelection = body["hasSelection"] as? Bool {
+                onSelectionChanged(hasSelection)
+                return
+            }
             guard
                 let body = message.body as? [String: Any],
                 let anchor = body["anchor"] as? String,

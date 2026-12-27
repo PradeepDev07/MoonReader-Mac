@@ -1,153 +1,319 @@
 import AppKit
+import Charts
 import MoonReaderCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct ReadingDayPoint: Identifiable, Equatable {
+    let id: Int64
+    let date: Date
+    let shortLabel: String
+    let fullDateLabel: String
+    let totalSeconds: UInt64
+    let minutes: Double
+    let sessions: UInt64
+
+    init(bucket: DailyReadingBucket, isLastBucket: Bool) {
+        self.id = bucket.dayEpoch
+        let date = Date(timeIntervalSince1970: TimeInterval(bucket.dayEpoch))
+        self.date = date
+        self.totalSeconds = bucket.totalSeconds
+        self.minutes = Double(bucket.totalSeconds) / 60.0
+        self.sessions = bucket.sessions
+
+        let utc = TimeZone(secondsFromGMT: 0) ?? .current
+        if isLastBucket {
+            self.shortLabel = "Today"
+        } else {
+            let fmt = DateFormatter()
+            fmt.timeZone = utc
+            fmt.dateFormat = "E d"
+            self.shortLabel = fmt.string(from: date)
+        }
+
+        let fullFmt = DateFormatter()
+        fullFmt.timeZone = utc
+        fullFmt.dateStyle = .medium
+        fullFmt.timeStyle = .none
+        self.fullDateLabel = fullFmt.string(from: date)
+    }
+}
+
+enum ReadingStatisticsPresenter {
+    static func dayPoints(from buckets: [DailyReadingBucket]) -> [ReadingDayPoint] {
+        buckets.enumerated().map { idx, bucket in
+            ReadingDayPoint(bucket: bucket, isLastBucket: idx == buckets.count - 1)
+        }
+    }
+
+    static func fourteenDayTotalSeconds(_ buckets: [DailyReadingBucket]) -> UInt64 {
+        buckets.reduce(0) { $0 + $1.totalSeconds }
+    }
+
+    static func activeDayCount(_ buckets: [DailyReadingBucket]) -> Int {
+        buckets.filter { $0.totalSeconds > 0 }.count
+    }
+
+    static func completionRate(completed: Int, totalBooks: Int) -> Double {
+        guard totalBooks > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(completed) / Double(totalBooks)))
+    }
+}
+
 struct ReadingStatisticsView: View {
+    let totalBooksCount: Int
+    let finishedBooksCount: Int
     let summary: ReadingStatistics?
     let advanced: AdvancedReadingStats?
 
-    private var maxDailySeconds: UInt64 {
-        max(1, advanced?.last14Days.map(\.totalSeconds).max() ?? 1)
+    private var dayPoints: [ReadingDayPoint] {
+        ReadingStatisticsPresenter.dayPoints(from: advanced?.last14Days ?? [])
+    }
+
+    private var completedCount: Int {
+        max(Int(summary?.booksCompleted ?? 0), finishedBooksCount)
+    }
+
+    private var startedCount: Int {
+        Int(summary?.booksStarted ?? 0)
+    }
+
+    private var hasAnyReadingActivity: Bool {
+        guard let summary else { return false }
+        return summary.totalSessions > 0 || summary.totalReadingSeconds > 0 || summary.booksStarted > 0
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: MoonReaderSpacing.xl) {
-                if let stats = summary {
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: MoonReaderSpacing.md), count: 4),
-                        spacing: MoonReaderSpacing.md
-                    ) {
-                        StatMetricTile(
-                            title: "Books Started",
-                            value: "\(stats.booksStarted)",
-                            systemImage: "book"
-                        )
-                        StatMetricTile(
-                            title: "Total Time",
-                            value: MoonReaderFormatters.readingDuration(seconds: stats.totalReadingSeconds),
-                            systemImage: "timer"
-                        )
-                        StatMetricTile(
-                            title: "Daily Streak",
-                            value: "\(stats.activeDaysStreak)d",
-                            systemImage: "flame"
-                        )
-                        StatMetricTile(
-                            title: "Sessions",
-                            value: "\(stats.totalSessions)",
-                            systemImage: "calendar"
-                        )
+        Group {
+            if !hasAnyReadingActivity && totalBooksCount == 0 {
+                MoonReaderEmptyState(
+                    title: "No Reading Statistics Yet",
+                    systemImage: "chart.bar.xaxis",
+                    message: "Import EPUBs and read to track daily time, streaks, and completion progress locally."
+                )
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: MoonReaderSpacing.xl) {
+                        headlineMetricsSection
+                        activityChartSection
+                        completionAndBreakdownSection
                     }
+                    .frame(maxWidth: 920, alignment: .leading)
+                    .padding(MoonReaderSpacing.xl)
+                    .frame(maxWidth: .infinity, alignment: .center)
                 }
-
-                if let advanced {
-                    VStack(alignment: .leading, spacing: MoonReaderSpacing.md) {
-                        HStack {
-                            Text("Last 14 Days Activity")
-                                .font(MoonReaderTypography.cardTitle)
-                            Spacer()
-                            HStack(spacing: MoonReaderSpacing.lg) {
-                                Text("Avg: \(MoonReaderFormatters.readingDuration(seconds: advanced.averageSessionSeconds))")
-                                Text("Longest: \(MoonReaderFormatters.readingDuration(seconds: advanced.longestSessionSeconds))")
-                                Text("Completed: \(advanced.summary.booksCompleted)")
-                            }
-                            .font(MoonReaderTypography.numericCaption)
-                            .foregroundStyle(.secondary)
-                        }
-
-                        HStack(alignment: .bottom, spacing: MoonReaderSpacing.sm) {
-                            ForEach(Array(advanced.last14Days.enumerated()), id: \.offset) { idx, bucket in
-                                VStack(spacing: MoonReaderSpacing.xxs) {
-                                    let barHeight = max(6, CGFloat(bucket.totalSeconds) / CGFloat(maxDailySeconds) * 96)
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(bucket.totalSeconds > 0 ? Color.accentColor : MoonReaderColors.progressTrack)
-                                        .frame(height: barHeight)
-                                        .frame(maxWidth: .infinity)
-                                        .help(MoonReaderFormatters.readingDuration(seconds: bucket.totalSeconds))
-
-                                    Text(idx == 13 ? "Today" : "D-\(13 - idx)")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.tertiary)
-                                }
-                                .accessibilityElement(children: .combine)
-                                .accessibilityLabel("Day \(idx + 1): \(MoonReaderFormatters.readingDuration(seconds: bucket.totalSeconds))")
-                            }
-                        }
-                        .frame(height: 120, alignment: .bottom)
-                    }
-                    .padding(MoonReaderSpacing.lg)
-                    .background(
-                        RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
-                            .fill(MoonReaderColors.subtleFill.opacity(0.65))
-                    )
-
-                    if !advanced.byFormat.isEmpty {
-                        VStack(alignment: .leading, spacing: MoonReaderSpacing.sm) {
-                            Text("Library by Format")
-                                .font(MoonReaderTypography.cardTitle)
-                            ForEach(advanced.byFormat, id: \.format) { item in
-                                HStack {
-                                    Label(item.format.displayName, systemImage: MoonReaderFormatters.symbol(for: item.format))
-                                        .font(.subheadline)
-                                    Spacer()
-                                    Text("\(item.booksCount) \(item.booksCount == 1 ? "book" : "books")")
-                                        .font(MoonReaderTypography.numericCaption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, MoonReaderSpacing.xxs)
-                                Divider()
-                            }
-                        }
-                        .padding(MoonReaderSpacing.lg)
-                        .background(
-                            RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
-                                .fill(MoonReaderColors.subtleFill.opacity(0.65))
-                        )
-                    }
-                } else if summary == nil {
-                    MoonReaderEmptyState(
-                        title: "No Reading Statistics Yet",
-                        systemImage: "chart.bar.xaxis",
-                        message: "Open a book and read to track daily time, streaks, and format breakdown locally."
-                    )
-                }
+                .background(MoonReaderColors.windowBackground)
             }
-            .padding(MoonReaderSpacing.xl)
         }
-        .navigationTitle("Reading Statistics")
+        .navigationTitle("Statistics")
+        .navigationSubtitle(hasAnyReadingActivity
+                            ? "\(MoonReaderFormatters.readingDuration(seconds: summary?.totalReadingSeconds ?? 0)) total read"
+                            : "Local reading insights")
+    }
+
+    private var headlineMetricsSection: some View {
+        let stats = summary
+        let avgSeconds = advanced?.averageSessionSeconds ?? 0
+        let longestSeconds = advanced?.longestSessionSeconds ?? 0
+        let todayDuration = MoonReaderFormatters.readingDuration(seconds: stats?.todayReadingSeconds ?? 0)
+
+        return LazyVGrid(
+            columns: [
+                GridItem(.adaptive(minimum: 175, maximum: 260), spacing: MoonReaderSpacing.md)
+            ],
+            spacing: MoonReaderSpacing.md
+        ) {
+            EditorialMetricBlock(
+                title: "Time Read",
+                value: MoonReaderFormatters.readingDuration(seconds: stats?.totalReadingSeconds ?? 0),
+                detail: "Today: \(todayDuration)",
+                systemImage: "clock"
+            )
+            EditorialMetricBlock(
+                title: "Completed",
+                value: totalBooksCount > 0 ? "\(completedCount) of \(totalBooksCount)" : "\(completedCount)",
+                detail: "\(startedCount) started",
+                systemImage: "checkmark.circle"
+            )
+            EditorialMetricBlock(
+                title: "Active Streak",
+                value: "\(stats?.activeDaysStreak ?? 0)d",
+                detail: "\(stats?.totalSessions ?? 0) sessions",
+                systemImage: "flame"
+            )
+            EditorialMetricBlock(
+                title: "Average Session",
+                value: MoonReaderFormatters.readingDuration(seconds: avgSeconds),
+                detail: "Longest: \(MoonReaderFormatters.readingDuration(seconds: longestSeconds))",
+                systemImage: "speedometer"
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var activityChartSection: some View {
+        let total14 = ReadingStatisticsPresenter.fourteenDayTotalSeconds(advanced?.last14Days ?? [])
+        let activeDays = ReadingStatisticsPresenter.activeDayCount(advanced?.last14Days ?? [])
+
+        VStack(alignment: .leading, spacing: MoonReaderSpacing.md) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Last 14 Days")
+                        .font(MoonReaderTypography.listTitle)
+                    Text("\(MoonReaderFormatters.readingDuration(seconds: total14)) across \(activeDays) active \(activeDays == 1 ? "day" : "days")")
+                        .font(MoonReaderTypography.captionMeta)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            if dayPoints.isEmpty || total14 == 0 {
+                Text("No reading sessions recorded in the past 14 days.")
+                    .font(MoonReaderTypography.captionMeta)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 140, alignment: .center)
+            } else {
+                Chart(dayPoints) { point in
+                    BarMark(
+                        x: .value("Day", point.shortLabel),
+                        y: .value("Minutes", point.minutes)
+                    )
+                    .foregroundStyle(point.totalSeconds > 0 ? Color.accentColor : MoonReaderColors.progressTrack)
+                    .cornerRadius(4)
+                    .accessibilityLabel("\(point.fullDateLabel)")
+                    .accessibilityValue("\(MoonReaderFormatters.readingDuration(seconds: point.totalSeconds)), \(point.sessions) sessions")
+                }
+                .chartYAxis {
+                    AxisMarks(position: .leading) { value in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+                            .foregroundStyle(MoonReaderColors.hairlineBorder)
+                        AxisValueLabel {
+                            if let mins = value.as(Double.self) {
+                                Text("\(Int(mins.rounded()))m")
+                                    .font(MoonReaderTypography.numericCaption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(values: dayPoints.enumerated().compactMap { idx, pt in
+                        (idx == 0 || idx == 4 || idx == 9 || idx == dayPoints.count - 1) ? pt.shortLabel : nil
+                    }) { value in
+                        AxisValueLabel {
+                            if let label = value.as(String.self) {
+                                Text(label)
+                                    .font(MoonReaderTypography.captionMeta)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .frame(height: 170)
+            }
+        }
+        .padding(MoonReaderSpacing.lg)
+        .background(
+            RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
+                .fill(MoonReaderColors.elevatedSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
+                .stroke(MoonReaderColors.hairlineBorder, lineWidth: 0.75)
+        )
+    }
+
+    private var completionAndBreakdownSection: some View {
+        let rate = ReadingStatisticsPresenter.completionRate(completed: completedCount, totalBooks: totalBooksCount)
+        let inProgressCount = max(0, startedCount - completedCount)
+        let unreadCount = max(0, totalBooksCount - startedCount)
+
+        return VStack(alignment: .leading, spacing: MoonReaderSpacing.md) {
+            Text("Library Progress")
+                .font(MoonReaderTypography.listTitle)
+
+            VStack(alignment: .leading, spacing: MoonReaderSpacing.sm) {
+                HStack {
+                    Text("\(Int((rate * 100).rounded()))% of library completed")
+                        .font(MoonReaderTypography.cardTitle)
+                    Spacer()
+                    Text("\(completedCount) finished · \(inProgressCount) reading · \(unreadCount) unread")
+                        .font(MoonReaderTypography.numericCaption)
+                        .foregroundStyle(.secondary)
+                }
+
+                ProgressView(value: rate)
+                    .progressViewStyle(.linear)
+            }
+        }
+        .padding(MoonReaderSpacing.lg)
+        .background(
+            RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
+                .fill(MoonReaderColors.elevatedSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
+                .stroke(MoonReaderColors.hairlineBorder, lineWidth: 0.75)
+        )
+    }
+}
+
+private struct EditorialMetricBlock: View {
+    let title: String
+    let value: String
+    let detail: String
+    let systemImage: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: MoonReaderSpacing.xs) {
+            Label(title, systemImage: systemImage)
+                .font(MoonReaderTypography.captionMeta)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(MoonReaderTypography.screenTitle.monospacedDigit())
+                .lineLimit(1)
+            Text(detail)
+                .font(MoonReaderTypography.numericCaption)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(MoonReaderSpacing.md)
+        .background(
+            RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
+                .fill(MoonReaderColors.elevatedSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerMedium)
+                .stroke(MoonReaderColors.hairlineBorder, lineWidth: 0.75)
+        )
+        .accessibilityElement(children: .combine)
     }
 }
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
     case general = "General"
-    case appearance = "Appearance"
     case reading = "Reading"
     case library = "Library"
-    case privacy = "Privacy"
-    case translation = "Translation"
-    case backup = "Backup & Restore"
-    case about = "About"
+    case privacy = "Network & Privacy"
+    case backup = "Backup & Data"
 
     var id: String { rawValue }
 
     var symbol: String {
         switch self {
-        case .general: "gear"
-        case .appearance: "paintbrush"
+        case .general: "gearshape"
         case .reading: "book"
         case .library: "books.vertical"
         case .privacy: "hand.raised"
-        case .translation: "character.book.closed"
         case .backup: "externaldrive"
-        case .about: "info.circle"
         }
     }
 }
 
 struct SettingsView: View {
     let info: AppInfo
+    var legacyHiddenBooksCount: Int = 0
     let onLibraryMutated: () -> Void
 
     @AppStorage("moonreader.appAppearance") private var appAppearanceRaw = AppAppearancePreference.system.rawValue
@@ -160,31 +326,19 @@ struct SettingsView: View {
     @StateObject private var catalogSettings = CatalogNetworkSettingsStore()
 
     @State private var selectedCategory: SettingsCategory = .general
-    @State private var backupStatusMessage: String?
+    @State private var backupNotice: (message: String, tone: NoticeTone)?
+    @State private var libraryNotice: (message: String, tone: NoticeTone)?
     @State private var integrityReport: LibraryIntegrityReport?
     @State private var pendingRestoreURL: URL?
     @State private var isRestoreConfirmPresented = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            List(SettingsCategory.allCases, id: \.self, selection: $selectedCategory) { category in
-                Label(category.rawValue, systemImage: category.symbol)
-                    .tag(category)
-            }
-            .listStyle(.sidebar)
-            .frame(width: 196)
-
+        VStack(spacing: 0) {
+            categoryTabBar
             Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: MoonReaderSpacing.lg) {
-                    categoryContent
-                }
-                .frame(maxWidth: MoonReaderMetrics.settingsMaxContentWidth, alignment: .leading)
-                .padding(MoonReaderSpacing.xl)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            categoryForm
         }
+        .background(MoonReaderColors.windowBackground)
         .navigationTitle("Settings")
         .confirmationDialog(
             "Restore Library Backup?",
@@ -202,38 +356,67 @@ struct SettingsView: View {
         }
     }
 
+    private var categoryTabBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: MoonReaderSpacing.xs) {
+                ForEach(SettingsCategory.allCases) { category in
+                    let isSelected = selectedCategory == category
+                    Button {
+                        selectedCategory = category
+                    } label: {
+                        Label(category.rawValue, systemImage: category.symbol)
+                            .font(MoonReaderTypography.toolbarControl)
+                            .padding(.horizontal, MoonReaderSpacing.md)
+                            .padding(.vertical, MoonReaderSpacing.xs)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                    .background(
+                        RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerSmall)
+                            .fill(isSelected ? MoonReaderColors.selectedFill : Color.clear)
+                    )
+                }
+            }
+            .padding(.horizontal, MoonReaderSpacing.lg)
+            .padding(.vertical, MoonReaderSpacing.sm)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .background(.bar)
+    }
+
     @ViewBuilder
-    private var categoryContent: some View {
+    private var categoryForm: some View {
         switch selectedCategory {
         case .general:
             Form {
-                Section("Application") {
-                    LabeledContent("Product", value: info.name)
-                    LabeledContent("Platform", value: info.platform)
-                    LabeledContent("Storage Mode", value: "Local-First SQLite")
-                }
-                Section("Startup") {
-                    Picker("Default Library Layout", selection: $defaultViewModeRaw) {
-                        ForEach(LibraryViewMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode.rawValue)
-                        }
-                    }
-                }
-            }
-            .formStyle(.grouped)
-
-        case .appearance:
-            Form {
-                Section("Window Appearance") {
-                    Picker("Theme", selection: $appAppearanceRaw) {
+                Section("Appearance") {
+                    Picker("Window Theme", selection: $appAppearanceRaw) {
                         ForEach(AppAppearancePreference.allCases) { pref in
                             Text(pref.rawValue).tag(pref.rawValue)
                         }
                     }
                     .pickerStyle(.segmented)
-                    Text("Choose Light, Dark, or match macOS System Settings.")
+                    Text("Choose Light, Dark, or follow your macOS System appearance.")
                         .font(MoonReaderTypography.captionMeta)
                         .foregroundStyle(.secondary)
+                }
+
+                Section("Library Defaults") {
+                    Picker("Default View Mode", selection: $defaultViewModeRaw) {
+                        ForEach(LibraryViewMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section("About MoonReader") {
+                    LabeledContent("Application", value: info.name)
+                    LabeledContent("Version", value: info.version)
+                    LabeledContent("Storage", value: "Local-First SQLite")
+                    Label("Core library engine active", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(MoonReaderColors.successTint)
                 }
             }
             .formStyle(.grouped)
@@ -247,13 +430,13 @@ struct SettingsView: View {
                         Text("Dark").tag("Dark")
                         Text("High Contrast").tag("High Contrast")
                     }
-                    Picker("Default Page Layout", selection: $defaultReaderLayout) {
-                        Text("Continuous").tag("Continuous")
-                        Text("Paginated").tag("Paginated")
+                    Picker("Page Layout", selection: $defaultReaderLayout) {
+                        Text("Scroll").tag("Continuous")
+                        Text("Single Page").tag("Paginated")
                         Text("Two-Page").tag("Two-Page")
                     }
                     Stepper("Base Text Size: \(defaultFontScale)%", value: $defaultFontScale, in: 80...200, step: 10)
-                    Text("Individual books remember their own customized theme, font, and layout after opening.")
+                    Text("Each EPUB remembers its own customized theme, font, spacing, brightness, and layout after opening.")
                         .font(MoonReaderTypography.captionMeta)
                         .foregroundStyle(.secondary)
                 }
@@ -262,36 +445,57 @@ struct SettingsView: View {
 
         case .library:
             Form {
-                Section("Catalog Health & Relinking") {
+                Section("Catalog Health & File Relinking") {
                     HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Verify Library Integrity")
+                            Text("Checks SQLite catalog health and verifies imported book file locations.")
+                                .font(MoonReaderTypography.captionMeta)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
                         Button("Verify Integrity") {
                             runIntegrityCheck()
                         }
-                        .accessibilityHint("Checks SQLite integrity and verifies imported book file paths.")
-                        Spacer()
                     }
-                    if let report = integrityReport {
-                        LabeledContent(
-                            "Database Status",
-                            value: report.databaseOk ? "Healthy (\(report.totalBooks) books)" : report.integrityMessage
-                        )
-                        if !report.missingBooks.isEmpty {
-                            ForEach(report.missingBooks, id: \.bookId) { missing in
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(missing.title).font(.subheadline.weight(.medium))
-                                        Text(missing.expectedPath)
-                                            .font(MoonReaderTypography.captionMeta)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                    }
-                                    Spacer()
-                                    Button("Locate File…") {
-                                        relinkMissingBook(missing)
-                                    }
-                                    .controlSize(.small)
+
+                    if let libraryNotice {
+                        MoonReaderNoticeBanner(
+                            systemImage: libraryNotice.tone == .error ? "exclamationmark.triangle" : "checkmark.shield",
+                            message: libraryNotice.message,
+                            tone: libraryNotice.tone
+                        ) {
+                            EmptyView()
+                        }
+                    }
+
+                    if legacyHiddenBooksCount > 0 {
+                        MoonReaderNoticeBanner(
+                            systemImage: "archivebox",
+                            message: "\(legacyHiddenBooksCount) legacy non-EPUB \(legacyHiddenBooksCount == 1 ? "entry is" : "entries are") hidden in EPUB-first mode; your database records and files remain untouched.",
+                            tone: .info
+                        ) {
+                            EmptyView()
+                        }
+                    }
+
+                    if let report = integrityReport, !report.missingBooks.isEmpty {
+                        ForEach(report.missingBooks, id: \.bookId) { missing in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(missing.title)
+                                        .font(MoonReaderTypography.cardTitle)
+                                    Text(shortLocationLabel(for: missing.expectedPath))
+                                        .font(MoonReaderTypography.captionMeta)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .help(missing.expectedPath)
                                 }
+                                Spacer()
+                                Button("Locate File…") {
+                                    relinkMissingBook(missing)
+                                }
+                                .controlSize(.small)
                             }
                         }
                     }
@@ -301,34 +505,33 @@ struct SettingsView: View {
 
         case .privacy:
             Form {
-                Section("Offline Guarantee") {
-                    Label("No accounts, analytics, or telemetry", systemImage: "checkmark.shield")
-                    Label("EPUB scripts and remote tracking assets are blocked", systemImage: "lock.shield")
+                Section("Offline-First Privacy") {
+                    Label("No accounts, analytics, or background telemetry", systemImage: "checkmark.shield")
+                    Label("EPUB scripts and external network requests are blocked", systemImage: "lock.shield")
                 }
+
                 Section("Online Catalogs (OPDS / Calibre)") {
                     Toggle(
-                        "Allow explicit OPDS and Calibre network requests",
+                        "Allow explicit OPDS and Calibre catalog requests",
                         isOn: $catalogSettings.isExplicitNetworkEnabled
                     )
-                    Text("Off by default. Requests execute only when you explicitly connect or download a book.")
+                    Text("Off by default. Connects only when you explicitly click Connect or Import in Online Catalogs.")
                         .font(MoonReaderTypography.captionMeta)
                         .foregroundStyle(.secondary)
                 }
-            }
-            .formStyle(.grouped)
 
-        case .translation:
-            Form {
-                Section("Optional Translation Network") {
+                Section("Optional Translation Service") {
                     Toggle(
-                        "Allow explicit translation requests",
+                        "Allow explicit passage translation requests",
                         isOn: $translationSettings.isExplicitNetworkEnabled
                     )
                     TextField(
-                        "Translation endpoint URL (e.g. http://localhost:5000/translate)",
-                        text: $translationSettings.endpointURLString
+                        "Translation endpoint URL",
+                        text: $translationSettings.endpointURLString,
+                        prompt: Text("http://localhost:5000/translate")
                     )
-                    Text("Disabled by default. Reading, search, and macOS Dictionary lookup work 100% offline.")
+                    .disabled(!translationSettings.isExplicitNetworkEnabled)
+                    Text("Off by default. Reading, full-text search, and macOS Dictionary lookup work 100% offline.")
                         .font(MoonReaderTypography.captionMeta)
                         .foregroundStyle(.secondary)
                 }
@@ -337,7 +540,7 @@ struct SettingsView: View {
 
         case .backup:
             Form {
-                Section("Backup & Recovery (.mrbackup)") {
+                Section("Archive Backup & Restore (.mrbackup)") {
                     HStack(spacing: MoonReaderSpacing.md) {
                         Button("Create Backup…") {
                             createBackup()
@@ -348,30 +551,31 @@ struct SettingsView: View {
                             chooseBackupForRestore()
                         }
                     }
-                    if let backupStatusMessage {
-                        Text(backupStatusMessage)
-                            .font(MoonReaderTypography.captionMeta)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+
+                    if let backupNotice {
+                        MoonReaderNoticeBanner(
+                            systemImage: backupNotice.tone == .error ? "exclamationmark.triangle" : "checkmark.circle",
+                            message: backupNotice.message,
+                            tone: backupNotice.tone
+                        ) {
+                            EmptyView()
+                        }
                     }
-                    Text("Backups bundle your SQLite database, annotations, bookmarks, and covers with BLAKE3 verification. Restoring always writes a pre-restore safety snapshot first.")
+
+                    Text("Backups bundle your catalog, bookmarks, reading history, and covers with BLAKE3 integrity verification. Restoring always writes a pre-restore safety snapshot first.")
                         .font(MoonReaderTypography.captionMeta)
                         .foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
-
-        case .about:
-            Form {
-                Section("About MoonReader Mac") {
-                    LabeledContent("Version", value: info.version)
-                    LabeledContent("Platform", value: info.platform)
-                    Label("Rust core engine connected", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(MoonReaderColors.successTint)
-                }
-            }
-            .formStyle(.grouped)
         }
+    }
+
+    private func shortLocationLabel(for path: String) -> String {
+        let url = URL(fileURLWithPath: path)
+        let folder = url.deletingLastPathComponent().lastPathComponent
+        let file = url.lastPathComponent
+        return folder.isEmpty ? file : "\(folder)/\(file)"
     }
 
     private func createBackup() {
@@ -382,9 +586,12 @@ struct SettingsView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let summary = try createLibraryBackup(destinationPath: url.path)
-            backupStatusMessage = "Backed up \(summary.bookCount) books and \(summary.coverCount) covers (BLAKE3: \(summary.databaseBlake3.prefix(12))…)."
+            backupNotice = (
+                "Backup saved: \(summary.bookCount) books and \(summary.coverCount) covers verified.",
+                .info
+            )
         } catch {
-            backupStatusMessage = "Backup failed: \(error.localizedDescription)"
+            backupNotice = ("Backup could not be created: \(MoonReaderErrorFormatter.message(for: error))", .error)
         }
     }
 
@@ -404,19 +611,34 @@ struct SettingsView: View {
         pendingRestoreURL = nil
         do {
             let summary = try restoreLibraryBackup(archivePath: url.path)
-            backupStatusMessage = "Restored \(summary.bookCount) books and \(summary.coverCount) covers. A pre-restore safety copy was saved."
+            backupNotice = (
+                "Restored \(summary.bookCount) books and \(summary.coverCount) covers. A pre-restore safety snapshot was saved.",
+                .info
+            )
             runIntegrityCheck()
             onLibraryMutated()
         } catch {
-            backupStatusMessage = "Restore failed: \(error.localizedDescription)"
+            backupNotice = ("Restore failed: \(MoonReaderErrorFormatter.message(for: error))", .error)
         }
     }
 
     private func runIntegrityCheck() {
         do {
-            integrityReport = try verifyLibraryIntegrity()
+            let report = try verifyLibraryIntegrity()
+            integrityReport = report
+            if !report.databaseOk {
+                libraryNotice = ("Catalog database reported an integrity issue.", .error)
+            } else if !report.missingBooks.isEmpty {
+                let count = report.missingBooks.count
+                libraryNotice = (
+                    "\(count) \(count == 1 ? "book file was" : "book files were") moved or missing on disk.",
+                    .warning
+                )
+            } else {
+                libraryNotice = ("All \(report.totalBooks) cataloged books verified healthy.", .info)
+            }
         } catch {
-            backupStatusMessage = "Integrity check failed: \(error.localizedDescription)"
+            libraryNotice = ("Integrity check failed: \(MoonReaderErrorFormatter.message(for: error))", .error)
         }
     }
 
@@ -442,7 +664,7 @@ struct SettingsView: View {
             runIntegrityCheck()
             onLibraryMutated()
         } catch {
-            backupStatusMessage = "Relink failed: \(error.localizedDescription)"
+            libraryNotice = ("Could not relink file: \(MoonReaderErrorFormatter.message(for: error))", .error)
         }
     }
 }

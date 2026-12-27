@@ -20,28 +20,33 @@ enum AppAppearancePreference: String, CaseIterable, Identifiable {
 
 enum MoonReaderColors {
     static let windowBackground = Color(nsColor: .windowBackgroundColor)
+    static let canvasBackground = Color(nsColor: .textBackgroundColor)
     static let sidebarSurface = Color(nsColor: .controlBackgroundColor).opacity(0.65)
     static let elevatedSurface = Color(nsColor: .controlBackgroundColor)
-    static let subtleFill = Color(nsColor: .quaternaryLabelColor).opacity(0.28)
+    static let subtleFill = Color(nsColor: .quaternaryLabelColor).opacity(0.22)
+    static let hoverFill = Color(nsColor: .quaternaryLabelColor).opacity(0.14)
     static let selectedFill = Color.accentColor.opacity(0.14)
     static let hairlineBorder = Color(nsColor: .separatorColor).opacity(0.55)
     static let badgeSurface = Color.secondary.opacity(0.14)
-    static let progressTrack = Color.secondary.opacity(0.20)
-    static let warningTint = Color.orange.opacity(0.14)
+    static let progressTrack = Color.secondary.opacity(0.18)
+    static let coverPlaceholderFill = Color(nsColor: .controlBackgroundColor)
+    static let warningTint = Color.orange.opacity(0.13)
     static let successTint = Color.green
-    static let errorTint = Color.red.opacity(0.14)
+    static let errorTint = Color.red.opacity(0.13)
     static let comicStage = Color(nsColor: .underPageBackgroundColor)
 }
 
 enum MoonReaderTypography {
     static let screenTitle: Font = .title2.weight(.semibold)
     static let sectionHeader: Font = .caption.weight(.semibold)
-    static let cardTitle: Font = .headline
-    static let cardSubtitle: Font = .subheadline
+    static let cardTitle: Font = .subheadline.weight(.semibold)
+    static let cardSubtitle: Font = .caption
+    static let listTitle: Font = .headline
     static let captionMeta: Font = .caption
     static let badgeMeta: Font = .caption2.weight(.medium)
-    static let sheetTitle: Font = .headline
+    static let sheetTitle: Font = .title3.weight(.semibold)
     static let numericCaption: Font = .caption.monospacedDigit()
+    static let toolbarControl: Font = .subheadline.weight(.medium)
 }
 
 enum MoonReaderSpacing {
@@ -68,21 +73,41 @@ enum MoonReaderMetrics {
     static let readerCompactWidthThreshold: CGFloat = 760
     static let readerWideWidthThreshold: CGFloat = 1080
 
-    static let readerSidebarMinWidth: CGFloat = 230
+    static let readerSidebarMinWidth: CGFloat = 232
     static let readerSidebarIdealWidth: CGFloat = 264
     static let readerSidebarMaxWidth: CGFloat = 310
 
-    static let gridCoverWidth: CGFloat = 136
-    static let gridCoverHeight: CGFloat = 194
-    static let gridMinColumnWidth: CGFloat = 156
+    // Strict 2:3 editorial cover aspect ratio.
+    static let gridCoverWidth: CGFloat = 140
+    static let gridCoverHeight: CGFloat = 210
+    static let gridMinColumnWidth: CGFloat = 164
 
-    static let listCoverWidth: CGFloat = 42
+    static let listCoverWidth: CGFloat = 40
     static let listCoverHeight: CGFloat = 60
 
     static let settingsMaxContentWidth: CGFloat = 660
+    static let settingsWindowMinWidth: CGFloat = 640
+    static let settingsWindowMinHeight: CGFloat = 460
+}
+
+enum MoonReaderMotion {
+    static func quickTransition(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.16)
+    }
+
+    static func layoutTransition(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.22)
+    }
 }
 
 enum MoonReaderFormatters {
+    /// Matches Rust `reader.rs` `books_completed` threshold (>= 0.98).
+    static let finishedProgressThreshold: Double = 0.98
+
+    static func isFinished(progressFraction: Double) -> Bool {
+        progressFraction >= finishedProgressThreshold
+    }
+
     static func readingDuration(seconds: UInt64) -> String {
         if seconds < 60 {
             return "\(seconds)s"
@@ -103,6 +128,23 @@ enum MoonReaderFormatters {
         case .cbz: "photo.on.rectangle.angled"
         case .text, .markdown, .html, .fb2, .rtf, .docx, .odt: "doc.text"
         }
+    }
+}
+
+enum MoonReaderErrorFormatter {
+    static func message(for error: Error) -> String {
+        if let coreError = error as? CoreError {
+            switch coreError {
+            case .InvalidInput(let detail),
+                 .Storage(let detail),
+                 .UnsupportedFormat(let detail),
+                 .Document(let detail):
+                let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? "An unexpected error occurred." : trimmed
+            }
+        }
+        let localized = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        return localized.isEmpty ? "An unexpected error occurred." : localized
     }
 }
 
