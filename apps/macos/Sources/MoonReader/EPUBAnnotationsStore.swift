@@ -364,4 +364,36 @@ enum EPUBAnnotationScripts {
         })();
         """
     }
+
+    /// Lightweight color-only update for existing `<mark>` nodes when the reading theme changes,
+    /// avoiding DOM teardown or `TreeWalker` rescans during zoom/typography adjustments.
+    static func updateHighlightColorsScript(
+        annotations: [EPUBAnnotation],
+        theme: EPUBReaderTheme
+    ) -> String {
+        var colorMap: [String: String] = [:]
+        colorMap.reserveCapacity(annotations.count)
+        for item in annotations {
+            colorMap[item.id] = item.color.cssBackground(for: theme)
+        }
+        let encodedMap: String
+        if let data = try? JSONEncoder().encode(colorMap),
+           let str = String(data: data, encoding: .utf8) {
+            encodedMap = str
+        } else {
+            encodedMap = "{}"
+        }
+        return """
+        (() => {
+            const colors = \(encodedMap);
+            const marks = document.querySelectorAll('mark[data-moonreader-annotation]');
+            for (const mark of marks) {
+                const id = mark.getAttribute('data-moonreader-annotation');
+                if (id && colors[id]) {
+                    mark.style.backgroundColor = colors[id];
+                }
+            }
+        })();
+        """
+    }
 }

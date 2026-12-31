@@ -73,6 +73,7 @@ struct RootView: View {
 
     @State private var readingHistory: [ReadingHistoryEntry] = []
     @State private var hydratedProgressByBookID: [String: Double] = [:]
+    @State private var refreshGeneration = UUID()
     @State private var hydrationGeneration = UUID()
     @State private var readingStats: ReadingStatistics?
     @State private var advancedStats: AdvancedReadingStats?
@@ -756,40 +757,78 @@ struct RootView: View {
     }
 
     private func refreshLibrary() {
-        do {
-            let allBooks = try listBooks()
-            let epubBooks = allBooks.filter { $0.format == .epub }
-            books = epubBooks
-            legacyHiddenBooksCount = max(0, allBooks.count - epubBooks.count)
-            collections = try listCollections()
-            smartCollections = (try? listSmartCollections()) ?? []
-            tags = try listTags()
-            readingHistory = ((try? listRecentReadingHistory(limit: 200)) ?? [])
-                .filter { $0.book.format == .epub }
-            readingStats = try? getReadingStatistics()
-            advancedStats = try? getAdvancedReadingStatistics()
+        let generation = UUID()
+        refreshGeneration = generation
+        let selectedCollectionID = selectedCollection?.id
+        let selectedSmartID = selectedSmartCollection?.id
+        let overlay = collectionOverlay
 
-            var colCounts: [String: Int] = [:]
-            for col in visibleCollections {
-                colCounts[col.id] = (try? listBooksInCollection(collectionId: col.id).filter { $0.format == .epub }.count) ?? 0
-            }
-            collectionBookCounts = colCounts
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let allBooks = try listBooks()
+                let epubBooks = allBooks.filter { $0.format == .epub }
+                let legacyHidden = max(0, allBooks.count - epubBooks.count)
+                let loadedCollections = try listCollections()
+                let loadedSmart = (try? listSmartCollections()) ?? []
+                let loadedTags = try listTags()
+                let loadedHistory = ((try? listRecentReadingHistory(limit: 200)) ?? [])
+                    .filter { $0.book.format == .epub }
+                let loadedStats = try? getReadingStatistics()
+                let loadedAdvanced = try? getAdvancedReadingStatistics()
 
-            var smartCounts: [String: Int] = [:]
-            for rule in smartCollections {
-                smartCounts[rule.id] = (try? evaluateSmartCollection(collectionId: rule.id).filter { $0.format == .epub }.count) ?? 0
-            }
-            smartCollectionCounts = smartCounts
+                var colCounts: [String: Int] = [:]
+                for col in overlay.visibleCollections(from: loadedCollections) {
+                    colCounts[col.id] = (try? listBooksInCollection(collectionId: col.id).filter { $0.format == .epub }.count) ?? 0
+                }
 
-            restoreSecurityScopedAccess(for: books)
-            refreshSelectedCollection()
-            if let rule = selectedSmartCollection {
-                smartCollectionBooks = ((try? evaluateSmartCollection(collectionId: rule.id)) ?? [])
-                    .filter { $0.format == .epub }
+                var smartCounts: [String: Int] = [:]
+                for rule in loadedSmart {
+                    smartCounts[rule.id] = (try? evaluateSmartCollection(collectionId: rule.id).filter { $0.format == .epub }.count) ?? 0
+                }
+
+                let loadedCollectionBooks: [BookRecord]
+                if let selectedCollectionID {
+                    loadedCollectionBooks = ((try? listBooksInCollection(collectionId: selectedCollectionID)) ?? [])
+                        .filter { $0.format == .epub }
+                } else {
+                    loadedCollectionBooks = []
+                }
+
+                let loadedSmartBooks: [BookRecord]
+                if let selectedSmartID {
+                    loadedSmartBooks = ((try? evaluateSmartCollection(collectionId: selectedSmartID)) ?? [])
+                        .filter { $0.format == .epub }
+                } else {
+                    loadedSmartBooks = []
+                }
+
+                DispatchQueue.main.async {
+                    guard self.refreshGeneration == generation else { return }
+                    self.books = epubBooks
+                    self.legacyHiddenBooksCount = legacyHidden
+                    self.collections = loadedCollections
+                    self.smartCollections = loadedSmart
+                    self.tags = loadedTags
+                    self.readingHistory = loadedHistory
+                    self.readingStats = loadedStats
+                    self.advancedStats = loadedAdvanced
+                    self.collectionBookCounts = colCounts
+                    self.smartCollectionCounts = smartCounts
+                    if selectedCollectionID == self.selectedCollection?.id {
+                        self.collectionBooks = loadedCollectionBooks
+                    }
+                    if selectedSmartID == self.selectedSmartCollection?.id {
+                        self.smartCollectionBooks = loadedSmartBooks
+                    }
+                    self.restoreSecurityScopedAccess(for: epubBooks)
+                    self.hydrateRemainingReadingProgress(books: epubBooks, initialHistory: loadedHistory)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard self.refreshGeneration == generation else { return }
+                    self.errorMessage = MoonReaderErrorFormatter.message(for: error)
+                }
             }
-            hydrateRemainingReadingProgress(books: books, initialHistory: readingHistory)
-        } catch {
-            errorMessage = MoonReaderErrorFormatter.message(for: error)
         }
     }
 

@@ -223,6 +223,21 @@ struct EPUBReaderAppearance: Equatable {
         return layoutMode
     }
 
+    /// Returns true only when properties rendered inside WebKit CSS/JS layout differ.
+    /// Brightness uses a native SwiftUI overlay and must not trigger WebKit reflows.
+    func affectsWebKitCSS(comparedTo other: EPUBReaderAppearance) -> Bool {
+        theme != other.theme
+            || fontFamily != other.fontFamily
+            || fontScale != other.fontScale
+            || lineSpacing != other.lineSpacing
+            || paragraphSpacingEm != other.paragraphSpacingEm
+            || textAlignment != other.textAlignment
+            || pageWidth != other.pageWidth
+            || layoutMode != other.layoutMode
+            || usePublisherFormatting != other.usePublisherFormatting
+            || isCompactViewport != other.isCompactViewport
+    }
+
     /// Preserves the user's chosen `fontFamily` even while `usePublisherFormatting` is active.
     func toCorePreferences(bookId: String) -> BookPreferences {
         BookPreferences(
@@ -306,7 +321,7 @@ struct EPUBReaderAppearance: Equatable {
 
         let typographyBaseline = """
         html {
-            text-rendering: optimizeLegibility;
+            text-rendering: optimizeSpeed;
             -webkit-font-smoothing: antialiased;
         }
         """

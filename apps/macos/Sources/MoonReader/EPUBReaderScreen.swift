@@ -26,6 +26,115 @@ private final class WebViewControllerBridge: ObservableObject {
     weak var webView: WKWebView?
 }
 
+/// Coalesces frequent preference and reading-position SQLite writes off the main thread
+/// so zooming, slider dragging, and scrolling never block UI interactions.
+private final class EPUBPersistenceController: ObservableObject {
+    private let queue = DispatchQueue(label: "com.moonreader.epub-persistence", qos: .utility)
+    private let stateLock = NSLock()
+    private var pendingPrefWorkItem: DispatchWorkItem?
+    private var pendingPositionWorkItem: DispatchWorkItem?
+    private var latestPrefs: (core: BookPreferences, extended: BookExtendedPreferences, bookID: String)?
+    private var latestPosition: (bookID: String, spineIndex: UInt32, chapterHref: String, snapshot: EPUBLocationSnapshot)?
+
+    func schedulePreferenceSave(
+        bookID: String,
+        corePreferences: BookPreferences,
+        extendedPreferences: BookExtendedPreferences
+    ) {
+        stateLock.lock()
+        latestPrefs = (corePreferences, extendedPreferences, bookID)
+        pendingPrefWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.writeLatestPreferences()
+        }
+        pendingPrefWorkItem = item
+        stateLock.unlock()
+        queue.asyncAfter(deadline: .now() + 0.35, execute: item)
+    }
+
+    func schedulePositionSave(
+        bookID: String,
+        spineIndex: UInt32,
+        chapterHref: String,
+        snapshot: EPUBLocationSnapshot
+    ) {
+        stateLock.lock()
+        latestPosition = (bookID, spineIndex, chapterHref, snapshot)
+        pendingPositionWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.writeLatestPosition()
+        }
+        pendingPositionWorkItem = item
+        stateLock.unlock()
+        queue.asyncAfter(deadline: .now() + 0.45, execute: item)
+    }
+
+    func flushAll() {
+        stateLock.lock()
+        pendingPrefWorkItem?.cancel()
+        pendingPrefWorkItem = nil
+        pendingPositionWorkItem?.cancel()
+        pendingPositionWorkItem = nil
+
+        let prefsToWrite = latestPrefs
+        let posToWrite = latestPosition
+        latestPrefs = nil
+        latestPosition = nil
+        stateLock.unlock()
+
+        guard prefsToWrite != nil || posToWrite != nil else { return }
+        queue.async {
+            if let prefsToWrite {
+                _ = try? saveBookPreferences(prefs: prefsToWrite.core)
+                BookExtendedPreferencesStore.shared.save(prefsToWrite.extended, bookID: prefsToWrite.bookID)
+            }
+            if let posToWrite {
+                _ = try? saveReadingPosition(
+                    bookId: posToWrite.bookID,
+                    spineIndex: posToWrite.spineIndex,
+                    chapterHref: posToWrite.chapterHref,
+                    anchor: posToWrite.snapshot.anchor,
+                    quote: posToWrite.snapshot.quote,
+                    scrollFraction: posToWrite.snapshot.scrollFraction
+                )
+            }
+        }
+    }
+
+    private func writeLatestPreferences() {
+        stateLock.lock()
+        let pending = latestPrefs
+        latestPrefs = nil
+        stateLock.unlock()
+        guard let pending else { return }
+        _ = try? saveBookPreferences(prefs: pending.core)
+        BookExtendedPreferencesStore.shared.save(pending.extended, bookID: pending.bookID)
+    }
+
+    private func writeLatestPosition() {
+        stateLock.lock()
+        let pending = latestPosition
+        latestPosition = nil
+        stateLock.unlock()
+        guard let pending else { return }
+        _ = try? saveReadingPosition(
+            bookId: pending.bookID,
+            spineIndex: pending.spineIndex,
+            chapterHref: pending.chapterHref,
+            anchor: pending.snapshot.anchor,
+            quote: pending.snapshot.quote,
+            scrollFraction: pending.snapshot.scrollFraction
+        )
+    }
+
+    deinit {
+        stateLock.lock()
+        pendingPrefWorkItem?.cancel()
+        pendingPositionWorkItem?.cancel()
+        stateLock.unlock()
+    }
+}
+
 struct EPUBReaderScreen: View {
     let book: BookRecord
     let onBackToLibrary: () -> Void
@@ -64,12 +173,14 @@ struct EPUBReaderScreen: View {
     @State private var searchResults: [EpubSearchMatch] = []
     @State private var isSearching = false
     @State private var sessionStartedAt = Date()
-    @State private var viewportWidth: CGFloat = 1140
+    @State private var sizeClass: ReaderSizeClass = .wide
+    @State private var lastRenderedTheme: EPUBReaderTheme = .light
     @State private var pendingChapterAutoSpeak = false
 
     @StateObject private var webBridge = WebViewControllerBridge()
     @StateObject private var speech = SpeechService()
     @StateObject private var highlightStore: HighlightAppearanceStore
+    @StateObject private var persistenceController = EPUBPersistenceController()
 
     private let checkpointTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
@@ -79,17 +190,15 @@ struct EPUBReaderScreen: View {
         _highlightStore = StateObject(wrappedValue: HighlightAppearanceStore(bookID: book.id))
     }
 
-    private var sizeClass: ReaderSizeClass {
-        ReaderSizeClass(width: viewportWidth)
-    }
-
     private var isCompact: Bool {
         sizeClass == .compact
     }
 
     private var effectiveAppearance: EPUBReaderAppearance {
         var copy = appearance
-        copy.layoutMode = appearance.effectiveLayoutMode(forWidth: viewportWidth)
+        if copy.layoutMode == .twoPage && !sizeClass.allowsTwoPage {
+            copy.layoutMode = .paginated
+        }
         copy.isCompactViewport = isCompact
         return copy
     }
@@ -143,10 +252,13 @@ struct EPUBReaderScreen: View {
                                     restoreTarget: restoreTarget,
                                     bridge: webBridge,
                                     onLocationChanged: { snapshot in
-                                        currentLocation = snapshot
+                                        if currentLocation != snapshot {
+                                            currentLocation = snapshot
+                                        }
                                         persistPosition(chapterHref: chapterHref, snapshot: snapshot)
                                     },
                                     onSelectionChanged: { selected in
+                                        guard hasTextSelection != selected else { return }
                                         if let anim = MoonReaderMotion.quickTransition(reduceMotion: reduceMotion) {
                                             withAnimation(anim) { hasTextSelection = selected }
                                         } else {
@@ -155,6 +267,12 @@ struct EPUBReaderScreen: View {
                                     },
                                     onPageBoundary: { delta in
                                         moveChapter(by: delta, contents: contents, enterFromEnd: delta < 0)
+                                    },
+                                    onPinchZoom: { delta in
+                                        let nextScale = max(80, min(200, appearance.fontScale + delta * 10))
+                                        if nextScale != appearance.fontScale {
+                                            appearance.fontScale = nextScale
+                                        }
                                     },
                                     onChapterLoaded: {
                                         syncChapterAnnotations()
@@ -238,16 +356,20 @@ struct EPUBReaderScreen: View {
                 }
             }
             .onAppear {
-                viewportWidth = proxy.size.width
+                let measured = ReaderSizeClass(width: proxy.size.width)
+                sizeClass = measured
                 if !didApplyInitialSizeRule {
                     didApplyInitialSizeRule = true
-                    if ReaderSizeClass(width: proxy.size.width) == .compact {
+                    if measured == .compact {
                         showSidebar = false
                     }
                 }
             }
             .onChange(of: proxy.size.width) { newWidth in
-                viewportWidth = newWidth
+                let nextClass = ReaderSizeClass(width: newWidth)
+                if nextClass != sizeClass {
+                    sizeClass = nextClass
+                }
             }
         }
         .navigationTitle(book.title)
@@ -272,10 +394,16 @@ struct EPUBReaderScreen: View {
         }
         .onChange(of: appearance) { newValue in
             guard hasLoadedPreferences else { return }
-            _ = try? saveBookPreferences(prefs: newValue.toCorePreferences(bookId: book.id))
-            BookExtendedPreferencesStore.shared.save(newValue.toExtendedPreferences(), bookID: book.id)
-            syncHighlightStyleOnly()
-            syncChapterAnnotations()
+            persistenceController.schedulePreferenceSave(
+                bookID: book.id,
+                corePreferences: newValue.toCorePreferences(bookId: book.id),
+                extendedPreferences: newValue.toExtendedPreferences()
+            )
+            if newValue.theme != lastRenderedTheme {
+                lastRenderedTheme = newValue.theme
+                syncHighlightStyleOnly()
+                updateAnnotationColorsOnly()
+            }
         }
         .onChange(of: speech.activeHighlight) { newHighlight in
             if let newHighlight {
@@ -1016,6 +1144,7 @@ struct EPUBReaderScreen: View {
             base.applyExtendedPreferences(extended)
             appearance = base
         }
+        lastRenderedTheme = appearance.theme
         annotations = savedAnnotations
         hasLoadedPreferences = true
 
@@ -1061,13 +1190,11 @@ struct EPUBReaderScreen: View {
 
     private func persistPosition(chapterHref: String, snapshot: EPUBLocationSnapshot) {
         let spineIdx = UInt32(max(0, contents?.readingOrder.firstIndex(where: { $0.href == chapterHref }) ?? 0))
-        _ = try? saveReadingPosition(
-            bookId: book.id,
+        persistenceController.schedulePositionSave(
+            bookID: book.id,
             spineIndex: spineIdx,
             chapterHref: chapterHref,
-            anchor: snapshot.anchor,
-            quote: snapshot.quote,
-            scrollFraction: snapshot.scrollFraction
+            snapshot: snapshot
         )
     }
 
@@ -1075,17 +1202,22 @@ struct EPUBReaderScreen: View {
         if let href = selectedHref {
             persistPosition(chapterHref: href, snapshot: currentLocation)
         }
+        persistenceController.flushAll()
         let ended = Date()
         let startTs = Int64(sessionStartedAt.timeIntervalSince1970)
         let endTs = Int64(ended.timeIntervalSince1970)
+        let bookID = book.id
+        let progress = overallProgressFraction
         if endTs >= startTs {
-            try? recordReadingSession(
-                bookId: book.id,
-                startedAt: startTs,
-                endedAt: endTs,
-                progressFraction: overallProgressFraction
-            )
             sessionStartedAt = ended
+            DispatchQueue.global(qos: .utility).async {
+                try? recordReadingSession(
+                    bookId: bookID,
+                    startedAt: startTs,
+                    endedAt: endTs,
+                    progressFraction: progress
+                )
+            }
         }
     }
 
@@ -1201,6 +1333,17 @@ struct EPUBReaderScreen: View {
         guard let webView = webBridge.webView, let href = selectedHref else { return }
         let chapterItems = annotations.filter { $0.chapterHref == href }
         let script = EPUBAnnotationScripts.renderHighlightsScript(
+            annotations: chapterItems,
+            theme: appearance.theme
+        )
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { _ in }
+    }
+
+    private func updateAnnotationColorsOnly() {
+        guard let webView = webBridge.webView, let href = selectedHref else { return }
+        let chapterItems = annotations.filter { $0.chapterHref == href }
+        guard !chapterItems.isEmpty else { return }
+        let script = EPUBAnnotationScripts.updateHighlightColorsScript(
             annotations: chapterItems,
             theme: appearance.theme
         )
@@ -1535,8 +1678,26 @@ private struct EPUBReaderKeyboardMonitor: NSViewRepresentable {
 private final class ReaderWKWebView: WKWebView {
     var isPagedMode = false
     var onSwipePageTurn: ((Int) -> Void)?
+    var onPinchZoom: ((Int) -> Void)?
     private var lastSwipeAt = Date.distantPast
     private var accumulatedDeltaX: CGFloat = 0
+    private var accumulatedMagnification: CGFloat = 0
+    private var lastPinchStepAt = Date.distantPast
+
+    override func magnify(with event: NSEvent) {
+        if event.phase == .ended || event.phase == .cancelled {
+            accumulatedMagnification = 0
+            return
+        }
+        accumulatedMagnification += event.magnification
+        let now = Date()
+        if abs(accumulatedMagnification) >= 0.08 && now.timeIntervalSince(lastPinchStepAt) >= 0.14 {
+            let step = accumulatedMagnification > 0 ? 1 : -1
+            accumulatedMagnification = 0
+            lastPinchStepAt = now
+            onPinchZoom?(step)
+        }
+    }
 
     override func scrollWheel(with event: NSEvent) {
         guard isPagedMode else {
@@ -1573,6 +1734,7 @@ private struct EPUBWebView: NSViewRepresentable {
     let onLocationChanged: (EPUBLocationSnapshot) -> Void
     let onSelectionChanged: (Bool) -> Void
     let onPageBoundary: (Int) -> Void
+    let onPinchZoom: (Int) -> Void
     var onChapterLoaded: (() -> Void)? = nil
 
     func makeCoordinator() -> NavigationCoordinator {
@@ -1588,6 +1750,7 @@ private struct EPUBWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ReaderWKWebView {
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
 
         let userScript = WKUserScript(
@@ -1622,6 +1785,7 @@ private struct EPUBWebView: NSViewRepresentable {
         )
 
         let webView = ReaderWKWebView(frame: .zero, configuration: configuration)
+        webView.allowsMagnification = false
         webView.navigationDelegate = context.coordinator
         webView.underPageBackgroundColor = appearance.theme.nsBackgroundColor
         webView.isPagedMode = appearance.layoutMode.isPaged
@@ -1629,12 +1793,14 @@ private struct EPUBWebView: NSViewRepresentable {
             guard let webView, let coordinator else { return }
             coordinator.turnPage(delta: delta, in: webView)
         }
+        webView.onPinchZoom = onPinchZoom
         bridge.webView = webView
         return webView
     }
 
     func updateNSView(_ webView: ReaderWKWebView, context: Context) {
-        let appearanceChanged = context.coordinator.appearance != appearance
+        let cssAppearanceChanged = context.coordinator.appearance.affectsWebKitCSS(comparedTo: appearance)
+        let themeChanged = context.coordinator.appearance.theme != appearance.theme
         let targetChanged = context.coordinator.restoreTarget?.id != restoreTarget?.id
         context.coordinator.appearance = appearance
         context.coordinator.restoreTarget = restoreTarget
@@ -1643,19 +1809,34 @@ private struct EPUBWebView: NSViewRepresentable {
         context.coordinator.onPageBoundary = onPageBoundary
         context.coordinator.onChapterLoaded = onChapterLoaded
         webView.isPagedMode = appearance.layoutMode.isPaged
-        webView.underPageBackgroundColor = appearance.theme.nsBackgroundColor
+        webView.onPinchZoom = onPinchZoom
+        if themeChanged {
+            webView.underPageBackgroundColor = appearance.theme.nsBackgroundColor
+        }
         bridge.webView = webView
 
         if let url = Self.resourceURL(resourcePath), webView.url != url {
             webView.load(URLRequest(url: url))
         } else {
-            if appearanceChanged {
+            if cssAppearanceChanged {
                 context.coordinator.applyAppearance(to: webView)
             }
             if targetChanged, let target = restoreTarget {
                 context.coordinator.applyRestoreTarget(target, to: webView)
             }
         }
+    }
+
+    static func dismantleNSView(_ webView: ReaderWKWebView, coordinator: NavigationCoordinator) {
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.onSwipePageTurn = nil
+        webView.onPinchZoom = nil
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.removeScriptMessageHandler(forName: "moonreaderPosition", contentWorld: .defaultClient)
+        controller.removeScriptMessageHandler(forName: "moonreaderSelection", contentWorld: .defaultClient)
+        webView.loadHTMLString("", baseURL: nil)
     }
 
     static func evaluatePageTurn(
@@ -1704,11 +1885,14 @@ private struct EPUBWebView: NSViewRepresentable {
         }
 
         function firstVisibleBlock() {
-            const blocks = document.body ? document.body.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote, div') : [];
+            const blocks = document.body ? document.body.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote') : [];
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
             for (const el of blocks) {
                 const rect = el.getBoundingClientRect();
-                const text = (el.innerText || '').trim();
-                if (text.length > 0 && rect.right > 0 && rect.left < window.innerWidth && rect.bottom > 10 && rect.top < window.innerHeight) {
+                if (rect.right <= 0 || rect.left >= vw || rect.bottom <= 10 || rect.top >= vh) continue;
+                const text = (el.textContent || '').trim();
+                if (text.length > 0) {
                     return el;
                 }
             }
@@ -1739,7 +1923,7 @@ private struct EPUBWebView: NSViewRepresentable {
             }
             const el = firstVisibleBlock();
             const anchor = el ? computeAnchor(el) : '/0';
-            const quote = el ? (el.innerText || '').trim().slice(0, 120) : '';
+            const quote = el ? (el.textContent || '').trim().slice(0, 120) : '';
             window.webkit.messageHandlers.moonreaderPosition.postMessage({
                 anchor,
                 quote,
@@ -1909,9 +2093,9 @@ private struct EPUBWebView: NSViewRepresentable {
                 const quote = \(quoteLit);
                 if (quote && quote.length > 6 && document.body) {
                     const snippet = quote.slice(0, 48).toLowerCase();
-                    const blocks = document.body.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote, div');
+                    const blocks = document.body.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote');
                     for (const el of blocks) {
-                        if ((el.innerText || '').toLowerCase().includes(snippet)) {
+                        if ((el.textContent || '').toLowerCase().includes(snippet)) {
                             el.scrollIntoView({ block: 'start', inline: 'start' });
                             if (window.__moonreaderReportState) window.__moonreaderReportState();
                             return;

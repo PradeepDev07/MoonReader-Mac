@@ -1,6 +1,82 @@
 import AppKit
+import ImageIO
 import MoonReaderCore
 import SwiftUI
+
+private final class BookCoverImageCache {
+    static let shared = BookCoverImageCache()
+
+    private let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 120
+        c.totalCostLimit = 48 * 1024 * 1024
+        return c
+    }()
+    private let decodeQueue = DispatchQueue(
+        label: "com.moonreader.cover-decode",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+
+    private init() {}
+
+    func cachedImage(for path: String, maxPixelSize: Int) -> NSImage? {
+        cache.object(forKey: cacheKey(path: path, maxPixelSize: maxPixelSize))
+    }
+
+    func loadThumbnail(
+        for path: String,
+        maxPixelSize: Int,
+        completion: @escaping (NSImage?) -> Void
+    ) {
+        let key = cacheKey(path: path, maxPixelSize: maxPixelSize)
+        if let hit = cache.object(forKey: key) {
+            completion(hit)
+            return
+        }
+
+        decodeQueue.async { [weak self] in
+            guard let self else { return }
+            if let hit = self.cache.object(forKey: key) {
+                DispatchQueue.main.async { completion(hit) }
+                return
+            }
+            let image = Self.decodeDownsampledImage(at: path, maxPixelSize: maxPixelSize)
+            if let image {
+                let pixelEstimate = maxPixelSize * maxPixelSize * 4
+                self.cache.setObject(image, forKey: key, cost: pixelEstimate)
+            }
+            DispatchQueue.main.async {
+                completion(image)
+            }
+        }
+    }
+
+    private func cacheKey(path: String, maxPixelSize: Int) -> NSString {
+        "\(path)#\(maxPixelSize)" as NSString
+    }
+
+    private static func decodeDownsampledImage(at path: String, maxPixelSize: Int) -> NSImage? {
+        let url = URL(fileURLWithPath: path) as CFURL
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url, sourceOptions) else {
+            return nil
+        }
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else {
+            return nil
+        }
+        return NSImage(
+            cgImage: cgImage,
+            size: NSSize(width: cgImage.width, height: cgImage.height)
+        )
+    }
+}
 
 struct BookCoverArtwork: View {
     let coverPath: String?
@@ -8,9 +84,31 @@ struct BookCoverArtwork: View {
     let width: CGFloat
     let height: CGFloat
 
+    @State private var loadedImage: NSImage?
+    @State private var loadedKey: String?
+
+    private var maxPixelSize: Int {
+        max(80, Int(ceil(max(width, height) * 2)))
+    }
+
+    private var currentKey: String? {
+        coverPath.map { "\($0)#\(maxPixelSize)" }
+    }
+
+    private var displayImage: NSImage? {
+        if let coverPath,
+           let cached = BookCoverImageCache.shared.cachedImage(for: coverPath, maxPixelSize: maxPixelSize) {
+            return cached
+        }
+        if loadedKey == currentKey {
+            return loadedImage
+        }
+        return nil
+    }
+
     var body: some View {
         Group {
-            if let coverPath, let image = NSImage(contentsOfFile: coverPath) {
+            if let image = displayImage {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFill()
@@ -37,6 +135,24 @@ struct BookCoverArtwork: View {
             RoundedRectangle(cornerRadius: MoonReaderMetrics.cornerSmall)
                 .stroke(MoonReaderColors.hairlineBorder, lineWidth: 0.75)
         )
+        .task(id: currentKey) {
+            guard let coverPath else {
+                loadedImage = nil
+                loadedKey = nil
+                return
+            }
+            let targetKey = "\(coverPath)#\(maxPixelSize)"
+            if let cached = BookCoverImageCache.shared.cachedImage(for: coverPath, maxPixelSize: maxPixelSize) {
+                loadedImage = cached
+                loadedKey = targetKey
+                return
+            }
+            BookCoverImageCache.shared.loadThumbnail(for: coverPath, maxPixelSize: maxPixelSize) { image in
+                guard currentKey == targetKey else { return }
+                loadedImage = image
+                loadedKey = targetKey
+            }
+        }
         .accessibilityHidden(true)
     }
 }
